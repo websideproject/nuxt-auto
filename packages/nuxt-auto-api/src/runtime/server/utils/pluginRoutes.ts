@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { createError } from 'h3'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import type { HandlerContext } from '../../types'
 import { createContextFromRegistry, resourceFromPath } from '../handlers/createContextFromRegistry'
 

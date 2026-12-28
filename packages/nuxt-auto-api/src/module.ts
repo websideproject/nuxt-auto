@@ -1,3 +1,5 @@
+import * as kit from '@nuxt/kit'
+import type { Nuxt } from '@nuxt/schema'
 import { defineNuxtModule, createResolver, addServerHandler, addServerImportsDir, addServerImports, addTemplate, addTypeTemplate, addPlugin, addImportsDir, useLogger, resolvePath } from '@nuxt/kit'
 import { existsSync } from 'node:fs'
 import { PUBLIC_SERVER_UTILS } from './runtime/server/publicServerUtils'
@@ -11,6 +13,11 @@ export interface BuildTimeRegistry {
   resources: Map<string, ResourceRegistration>
   register(name: string, config: Omit<ResourceRegistration, 'name'>): void
   getAll(): ResourceRegistration[]
+}
+
+/** The Nitro the app builds with. `getNitroVersion` is @nuxt/kit 4.7's; before it there was only v2. */
+function nitroMajor(nuxt: Nuxt): number {
+  return (kit as { getNitroVersion?: (nuxt: Nuxt) => number | undefined }).getNitroVersion?.(nuxt) ?? 2
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -48,6 +55,7 @@ export default defineNuxtModule<ModuleOptions>({
       nitroConfig.alias['@websideproject/nuxt-auto-api/plugins'] = resolver.resolve('./runtime/plugins/index')
       nitroConfig.alias['@websideproject/nuxt-auto-api/database'] = resolver.resolve('./runtime/server/database/index')
       nitroConfig.alias['@websideproject/nuxt-auto-api/utils'] = resolver.resolve('./runtime/server/utils.public')
+      nitroConfig.alias['#nuxt-auto-api-nitro'] = resolver.resolve(nitroMajor(nuxt) >= 3 ? './runtime/server/nitro.v3' : './runtime/server/nitro')
       nitroConfig.alias['@websideproject/nuxt-auto-api/rules'] = resolver.resolve('./runtime/server/rules.public')
 
       // Trash retention: the purge task exists wherever Nitro tasks are on; `trashPurge.schedule` turns them on and

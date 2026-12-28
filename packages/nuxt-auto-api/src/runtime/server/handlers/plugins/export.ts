@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getQuery, setHeader } from 'h3'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import { authorizedContext, routeResource } from '../../utils/pluginRoutes'
 import { toCsv } from '../../utils/csv'
 import { listHandler } from '../list'

@@ -33,6 +33,9 @@ export function initializeDatabase(db: any, engine: DatabaseEngine): DatabaseAda
  * Falls back to legacy globalThis.__autoApiDb with a default sqlite adapter if no adapter is set.
  */
 export function getDatabaseAdapter(): DatabaseAdapter {
+  const bound = (globalThis as any).__autoApiDbFromBinding?.()
+  if (bound) return bound
+
   if (globalThis.__autoApiDbAdapter) {
     return globalThis.__autoApiDbAdapter
   }

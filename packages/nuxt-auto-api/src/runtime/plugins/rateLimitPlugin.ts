@@ -94,6 +94,12 @@ function header(event: any, name: string): string | undefined {
   return (Array.isArray(value) ? value[0] : value) || undefined
 }
 
+/** On either h3: v2's `event.res.headers`, or v1's Node response. */
+function setResponseHeader(event: any, name: string, value: string) {
+  if (event?.res?.headers) event.res.headers.set(name, value)
+  else event?.node?.res?.setHeader(name, value)
+}
+
 /**
  * The client address a limit is keyed on. Only headers that cannot be forged are used: `CF-Connecting-IP` when
  * the request came through Cloudflare's runtime (Nitro's Cloudflare presets set `event.context.cloudflare`), and
@@ -110,7 +116,7 @@ export function clientAddress(event: any, trustProxy: boolean | number = false):
     const ip = chain[chain.length - hops]
     if (ip) return ip
   }
-  return event?.node?.req?.socket?.remoteAddress || 'unknown'
+  return event?.node?.req?.socket?.remoteAddress || event?.req?.ip || 'unknown'
 }
 
 interface RateLimitEntry {
@@ -215,7 +221,7 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}): Aut
           }
 
           const event = context.event
-          const res = event.node?.res
+          const setHeader = (name: string, value: string) => setResponseHeader(event, name, value)
 
           // Decision-based limiter (e.g. Cloudflare RateLimit binding) takes precedence.
           // It owns the distributed counting; we only get allow/deny, so headers are best-effort.
@@ -234,14 +240,12 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}): Aut
               throw createError({ statusCode: 429, statusMessage: 'Too Many Requests', message })
             }
             if (!allowed) {
-              if (res) {
-                res.setHeader('Retry-After', String(Math.max(1, Math.ceil(windowMs / 1000))))
-                res.setHeader('X-RateLimit-Limit', String(max))
-                res.setHeader('X-RateLimit-Remaining', '0')
-              }
+              setHeader('Retry-After', String(Math.max(1, Math.ceil(windowMs / 1000))))
+              setHeader('X-RateLimit-Limit', String(max))
+              setHeader('X-RateLimit-Remaining', '0')
               throw createError({ statusCode: 429, statusMessage: 'Too Many Requests', message })
             }
-            if (res) res.setHeader('X-RateLimit-Limit', String(max))
+            setHeader('X-RateLimit-Limit', String(max))
             return
           }
 
@@ -264,12 +268,10 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}): Aut
 
           if (count > max) {
             const retryAfterSec = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000))
-            if (res) {
-              res.setHeader('Retry-After', String(retryAfterSec))
-              res.setHeader('X-RateLimit-Limit', String(max))
-              res.setHeader('X-RateLimit-Remaining', '0')
-              res.setHeader('X-RateLimit-Reset', String(resetAt))
-            }
+            setHeader('Retry-After', String(retryAfterSec))
+            setHeader('X-RateLimit-Limit', String(max))
+            setHeader('X-RateLimit-Remaining', '0')
+            setHeader('X-RateLimit-Reset', String(resetAt))
             throw createError({
               statusCode: 429,
               statusMessage: 'Too Many Requests',
@@ -277,11 +279,9 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}): Aut
             })
           }
 
-          if (res) {
-            res.setHeader('X-RateLimit-Limit', String(max))
-            res.setHeader('X-RateLimit-Remaining', String(Math.max(0, max - count)))
-            res.setHeader('X-RateLimit-Reset', String(resetAt))
-          }
+          setHeader('X-RateLimit-Limit', String(max))
+          setHeader('X-RateLimit-Remaining', String(Math.max(0, max - count)))
+          setHeader('X-RateLimit-Reset', String(resetAt))
         },
       })
 

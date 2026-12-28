@@ -1,4 +1,4 @@
-import { defineNitroPlugin, useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import {
   addMiddleware,
   addContextExtender,
@@ -28,7 +28,8 @@ export function withDefaultPlugins(plugins: AutoApiPlugin[], config: { auditStam
   return [createAuditStampPlugin(), ...plugins]
 }
 
-export default defineNitroPlugin(async (nitroApp: any) => {
+// A plain function: what both Nitro versions' define helpers return.
+export default async (nitroApp: any) => {
   debug('Nitro plugin starting…')
   // For code outside Nitro's bundle (registry-loaded hooks and authorization files): `getNitroApp()`.
   setNitroApp(nitroApp)
@@ -107,4 +108,4 @@ export default defineNitroPlugin(async (nitroApp: any) => {
 
   markInitialized()
   debug('All plugins processed, marked initialized')
-})
+}

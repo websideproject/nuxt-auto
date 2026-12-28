@@ -16,6 +16,9 @@ const fakeD1 = () => ({ prepare: () => ({}), batch: async () => [] })
 
 beforeEach(() => {
   globalThis.__autoApiDbAdapter = undefined
+  ;(globalThis as any).__autoApiDb = undefined
+  ;(globalThis as any).__autoApiDbFromBinding = undefined
+  ;(globalThis as any).__env__ = undefined
 })
 
 describe('initializeDatabaseFromBinding', () => {
@@ -32,6 +35,18 @@ describe('initializeDatabaseFromBinding', () => {
     expect(getDatabaseAdapter()).toBe(adapter)
     // A new binding object: re-initialized
     request({ DB: fakeD1() })
+    expect(getDatabaseAdapter()).not.toBe(adapter)
+  })
+
+  it('needs no request: a cron run or another plugin finds the binding in the environment', () => {
+    boot(initializeDatabaseFromBinding('DB'))
+    expect(() => getDatabaseAdapter()).toThrow(/not initialized/)
+    const d1 = fakeD1()
+    ;(globalThis as any).__env__ = { DB: d1 }
+    const adapter = getDatabaseAdapter()
+    expect((adapter.db as any).$client).toBe(d1)
+    expect(getDatabaseAdapter()).toBe(adapter)
+    ;(globalThis as any).__env__ = { DB: fakeD1() }
     expect(getDatabaseAdapter()).not.toBe(adapter)
   })
 

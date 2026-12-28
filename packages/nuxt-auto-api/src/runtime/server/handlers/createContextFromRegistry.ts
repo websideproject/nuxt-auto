@@ -9,7 +9,7 @@ import { getDatabaseAdapter } from '../database'
 import { getMiddlewareForStage, getContextExtenders } from '../plugins/pluginRegistry'
 import type { HandlerContext, ResourceAuthConfig } from '../../types'
 import type { MiddlewareStage } from '../../types/plugin'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 
 type Operation = HandlerContext['operation']
 

@@ -1,4 +1,4 @@
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import { defineEventHandler, getRouterParam, createError } from 'h3'
 import { getM2MRelationshipsForResource } from '../../utils/m2m/detectJunctions'
 import { createCallerContext } from '../createContextFromRegistry'

@@ -1,4 +1,4 @@
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import { count, sum, avg, min, max, sql, and, asc } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { AggregationQuery, AggregationFunction, HandlerContext } from '../../types'

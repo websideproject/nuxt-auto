@@ -1,4 +1,4 @@
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import type { HandlerContext, ResourceHooks } from '../../types'
 import { getNitroApp, getPluginHooks } from '../plugins/pluginRegistry'
 
