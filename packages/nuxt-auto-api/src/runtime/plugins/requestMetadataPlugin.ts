@@ -166,7 +166,7 @@ export function createRequestMetadataPlugin(
     version: '1.0.0',
 
     runtimeSetup(ctx) {
-      console.log('[RequestMetadataPlugin] Initializing...')
+      ctx.logger?.debug('Initializing...')
 
       // PART 1: Context enrichment (always runs)
       ctx.extendContext(async (context) => {
@@ -184,7 +184,7 @@ export function createRequestMetadataPlugin(
 
       // PART 2: Auto-population (optional)
       if (autoPopulate !== false) {
-        console.log('[RequestMetadataPlugin] Auto-populate enabled, autoPopulateOn:', autoPopulateOn, 'resources:', resources)
+        ctx.logger?.debug('Auto-populate enabled, autoPopulateOn:', autoPopulateOn, 'resources:', resources)
         const populateData = async (data: any, context: HandlerContext) => {
           // Skip if resource filtering is enabled and resource not in list
           if (resources && !resources.includes(context.resource)) {
@@ -269,12 +269,12 @@ export function createRequestMetadataPlugin(
 
         if (autoPopulateOn.includes('update')) {
           hooks.beforeUpdate = async (_id: any, data: any, context: HandlerContext) => {
-            console.log('[RequestMetadataPlugin] beforeUpdate hook called for resource:', context.resource)
+            ctx.logger?.debug('beforeUpdate hook called for resource:', context.resource)
             return await populateData(data, context)
           }
         }
 
-        console.log('[RequestMetadataPlugin] Registering global hooks:', Object.keys(hooks))
+        ctx.logger?.debug('Registering global hooks:', Object.keys(hooks))
         ctx.addGlobalHook(hooks)
       }
     },

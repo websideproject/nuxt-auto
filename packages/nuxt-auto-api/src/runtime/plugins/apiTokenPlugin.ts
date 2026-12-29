@@ -334,13 +334,11 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
           // If we have a Bearer token with our prefix, always use token auth
           // (override any session-based user that was set by a Nitro plugin)
           if (context.user) {
-            console.log(`[api-token] Bearer token present — overriding session user (${context.user.email || context.user.id})`)
+            ctx.logger.debug(`Bearer token present: overriding session user ${context.user.id}`)
           }
 
           // Hash the raw token
           const hashed = hashToken(rawToken, hashAlgorithm)
-
-          console.log(`[api-token] Looking up token hash for ${rawToken.slice(0, 10)}...`)
 
           // Check cache first
           if (cache) {
@@ -348,11 +346,11 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
             if (cached) {
               // Check expiry
               if (cached.expiresAt && cached.expiresAt.getTime() < Date.now()) {
-                console.log('[api-token] Cached token expired')
+                ctx.logger.debug('Cached token expired')
                 return
               }
 
-              console.log(`[api-token] Cache hit — user=${cached.user.email || cached.user.id} scopes=${JSON.stringify(cached.scopes)}`)
+              ctx.logger.debug(`Cache hit — user=${cached.user.id} scopes=${JSON.stringify(cached.scopes)}`)
               context.user = cached.user
               ;(context as any)._tokenScopes = cached.scopes
               context.authMethod = 'api-token'
@@ -382,22 +380,22 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
             const table = context.schema[resName]
             if (!table) {
-              console.log(`[api-token] Table "${resName}" not found in schema — skipping`)
+              ctx.logger.debug(`Table "${resName}" not found in schema — skipping`)
               continue
             }
 
-            console.log(`[api-token] Querying "${resName}" table for hash match (field: ${c.secretField})`)
+            ctx.logger.debug(`Querying "${resName}" table for hash match (field: ${c.secretField})`)
             const [tokenRecord] = await context.db
               .select()
               .from(table)
               .where(eq(table[c.secretField], hashed))
 
             if (!tokenRecord) {
-              console.log(`[api-token] No match in "${resName}"`)
+              ctx.logger.debug(`No match in "${resName}"`)
               continue
             }
 
-            console.log(`[api-token] Found token record id=${tokenRecord.id} in "${resName}"`)
+            ctx.logger.debug(`Found token record id=${tokenRecord.id} in "${resName}"`)
 
             // Check expiry
             if (c.expiresField && tokenRecord[c.expiresField]) {
@@ -452,7 +450,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               }
             }
             context.permissions = await permissionsFor(context, user, userRow, tokenRecord, scopes)
-            console.log(`[api-token] Authenticated: user=${user.email || user.id} scopes=${JSON.stringify(scopes)} permissions=${JSON.stringify(context.permissions)}`)
+            ctx.logger.debug(`Authenticated: user=${user.id} scopes=${JSON.stringify(scopes)} permissions=${JSON.stringify(context.permissions)}`)
 
             // Cache the result
             if (cache) {
@@ -475,7 +473,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
             return
           }
 
-          console.log('[api-token] No matching token found in any configured table')
+          ctx.logger.debug('No matching token found in any configured table')
         })
 
         ctx.logger.info('Bearer token authentication enabled')
@@ -493,12 +491,12 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
             const scopes = (context as any)._tokenScopes as string[] | null | undefined
             // Not token auth, or no scopes configured → skip (unrestricted)
             if (!scopes) {
-              console.log(`[api-token:scope] No _tokenScopes set — skipping scope check (authMethod=${context.authMethod || 'none'})`)
+              ctx.logger.debug(`Scope check: No _tokenScopes set — skipping scope check (authMethod=${context.authMethod || 'none'})`)
               return
             }
             // Wildcard → unrestricted
             if (scopes.includes('*')) {
-              console.log('[api-token:scope] Wildcard scope (*) — unrestricted')
+              ctx.logger.debug('Scope check: Wildcard scope (*) — unrestricted')
               return
             }
 
@@ -516,7 +514,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               || (!!context.endpointName && scopeCovers(s, `${resource}:${context.endpointName}`)),
             )
 
-            console.log(`[api-token:scope] ${needs}${context.endpointName ? ` (${context.endpointName})` : ''} — scopes=${JSON.stringify(scopes)} — ${allowed ? 'ALLOWED' : 'DENIED'}`)
+            ctx.logger.debug(`Scope check: ${needs}${context.endpointName ? ` (${context.endpointName})` : ''} — scopes=${JSON.stringify(scopes)} — ${allowed ? 'ALLOWED' : 'DENIED'}`)
 
             if (!allowed) {
               throw createError({
