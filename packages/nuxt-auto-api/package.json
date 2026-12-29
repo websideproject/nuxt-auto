@@ -1,6 +1,6 @@
 {
   "name": "@websideproject/nuxt-auto-api",
-  "version": "0.1.0",
+  "version": "0.1.11",
   "description": "Secure REST APIs for Nuxt from your Drizzle schema: deny-by-default authorization, multi-tenancy, validation, soft delete, M2M and optional TanStack Query composables",
   "homepage": "https://websideproject.com/docs/nuxt-auto",
   "repository": {
@@ -34,16 +34,24 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/types.d.mts",
+      "types": "./dist/module.d.mts",
       "import": "./dist/module.mjs"
     },
     "./utils": {
       "types": "./dist/runtime/server/utils.public.d.ts",
       "import": "./dist/runtime/server/utils.public.js"
     },
+    "./rules": {
+      "types": "./dist/runtime/server/rules.public.d.ts",
+      "import": "./dist/runtime/server/rules.public.js"
+    },
     "./plugins": {
       "types": "./dist/runtime/plugins/index.d.ts",
       "import": "./dist/runtime/plugins/index.js"
+    },
+    "./services": {
+      "types": "./dist/runtime/services.d.ts",
+      "import": "./dist/runtime/services.js"
     },
     "./database": {
       "types": "./dist/runtime/server/database/index.d.ts",

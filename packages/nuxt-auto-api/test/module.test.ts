@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { loadNuxt } from '@nuxt/kit'
@@ -64,5 +65,42 @@ describe('module setup', () => {
 
   it('with vueQuery: false, adds no plugin and auto-imports only the fetch helpers', async () => {
     expect(await clientWiring({ vueQuery: false })).toEqual({ plugin: false, composablesDir: false, imports: ['useAutoApiFetch', 'useAutoApiPath'] })
+  }, 120_000)
+
+  it('bundles the generated registry and plugins modules and the plugin files, so dev rebuilds on their edits', async () => {
+    // Nitro keeps the build dir external in dev; left there, Node loads these modules — and the resource and plugin
+    // files they import — outside the bundle, where Nitro's watcher never sees an edit.
+    const nuxt = await loadNuxt({
+      cwd: fileURLToPath(new URL('./fixtures/basic', import.meta.url)),
+      ready: true,
+      overrides: { _prepare: true, autoApi: { plugins: '~/server/autoapi-plugins' } } as any,
+    })
+    try {
+      const nitroConfig: any = { alias: {}, imports: { imports: [] }, virtual: {}, externals: { inline: [] }, plugins: [], handlers: [] }
+      for (const hook of (nuxt.hooks as any)._hooks['nitro:config'] ?? []) {
+        try {
+          await hook(nitroConfig)
+        }
+        catch {
+          // not ours
+        }
+      }
+      expect(nitroConfig.externals.inline).toEqual(expect.arrayContaining([
+        join(nuxt.options.buildDir, 'nuxt-auto-api-registry.mjs'),
+        join(nuxt.options.buildDir, 'nuxt-auto-api-plugins.mjs'),
+        join(nuxt.options.rootDir, 'server/autoapi-plugins'),
+      ]))
+    }
+    finally {
+      await nuxt.close()
+    }
+  }, 120_000)
+
+  it('fails the build on a removed option instead of ignoring it', async () => {
+    await expect(loadNuxt({
+      cwd: fileURLToPath(new URL('./fixtures/basic', import.meta.url)),
+      ready: true,
+      overrides: { _prepare: true, autoApi: { extensions: [] } } as any,
+    })).rejects.toThrow(/autoApi\.extensions was removed: list the plugins in autoApi\.plugins/)
   }, 120_000)
 })

@@ -6,8 +6,10 @@ import {
   addGlobalHook,
   registerPermissionEvaluator,
   markInitialized,
+  setNitroApp,
 } from './pluginRegistry'
-import type { PluginRuntimeContext } from '../../types/plugin'
+import type { AutoApiPlugin, PluginRuntimeContext } from '../../types/plugin'
+import { createAuditStampPlugin } from '../../plugins/auditStampPlugin'
 
 // Verbose startup tracing is opt-in (set NUXT_AUTO_API_DEBUG=1). By default only genuine
 // errors are logged — a build-only plugin (buildSetup, no runtimeSetup) being skipped at runtime
@@ -17,13 +19,25 @@ function debug(...args: any[]) {
   if (DEBUG) console.log('[nuxt-auto-api:initPlugins]', ...args)
 }
 
-export default defineNitroPlugin(async () => {
+/**
+ * The registered plugins plus the built-in ones that are on by default: the audit-stamp plugin (fills
+ * `createdBy` / `updatedBy`) unless `autoApi.auditStamps` is `false` or the app registers it itself.
+ */
+export function withDefaultPlugins(plugins: AutoApiPlugin[], config: { auditStamps?: boolean } | undefined): AutoApiPlugin[] {
+  if (config?.auditStamps === false || plugins.some(p => p?.name === 'audit-stamp')) return plugins
+  return [createAuditStampPlugin(), ...plugins]
+}
+
+export default defineNitroPlugin(async (nitroApp: any) => {
   debug('Nitro plugin starting…')
+  // For code outside Nitro's bundle (registry-loaded hooks and authorization files): `getNitroApp()`.
+  setNitroApp(nitroApp)
 
   // Import plugins from virtual module (generated at build time)
   let plugins: any[] = []
+  let mod: any = {}
   try {
-    const mod = await import('#nuxt-auto-api-plugins' as string)
+    mod = await import('#nuxt-auto-api-plugins' as string)
     debug('Virtual module imported, keys:', Object.keys(mod))
     debug('mod.plugins isArray:', Array.isArray(mod.plugins), 'length:', mod.plugins?.length)
     plugins = mod.plugins || []
@@ -34,6 +48,9 @@ export default defineNitroPlugin(async () => {
     return
   }
 
+  const runtimeConfig = useRuntimeConfig()
+  plugins = withDefaultPlugins(plugins, runtimeConfig.autoApi as { auditStamps?: boolean } | undefined)
+
   if (plugins.length === 0) {
     debug('No plugins found, marking initialized')
     markInitialized()
@@ -42,7 +59,13 @@ export default defineNitroPlugin(async () => {
 
   debug(`Found ${plugins.length} plugin(s):`, plugins.map((p: any) => p?.name || '<unnamed>'))
 
-  const runtimeConfig = useRuntimeConfig()
+  // A plugin loaded from a plugins file reaches the server as code: its build phase (where a plugin registers
+  // routes, e.g. export or file upload) never ran. Say so instead of serving a 404 for its routes.
+  for (const plugin of Array.isArray(mod.filePlugins) ? mod.filePlugins : []) {
+    if (plugin?.buildSetup) {
+      console.warn(`[nuxt-auto-api] Plugin "${plugin.name}" is registered from a plugins file, so its build-time setup does not run and the routes it adds are not registered. List it inline in nuxt.config (autoApi.plugins) instead.`)
+    }
+  }
 
   for (const plugin of plugins) {
     if (!plugin) {

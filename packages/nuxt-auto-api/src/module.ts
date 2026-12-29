@@ -59,6 +59,20 @@ export default defineNuxtModule<ModuleOptions>({
       nitroConfig.alias['@websideproject/nuxt-auto-api/plugins'] = resolver.resolve('./runtime/plugins/index')
       nitroConfig.alias['@websideproject/nuxt-auto-api/database'] = resolver.resolve('./runtime/server/database/index')
       nitroConfig.alias['@websideproject/nuxt-auto-api/utils'] = resolver.resolve('./runtime/server/utils.public')
+      nitroConfig.alias['@websideproject/nuxt-auto-api/rules'] = resolver.resolve('./runtime/server/rules.public')
+
+      // Trash retention: the purge task exists wherever Nitro tasks are on; `trashPurge.schedule` turns them on and
+      // schedules it.
+      const schedule = options.trashPurge?.schedule
+      if (schedule) {
+        nitroConfig.experimental = { ...nitroConfig.experimental, tasks: true }
+        nitroConfig.scheduledTasks = { ...nitroConfig.scheduledTasks }
+        const existing = nitroConfig.scheduledTasks[schedule]
+        nitroConfig.scheduledTasks[schedule] = [...(Array.isArray(existing) ? existing : existing ? [existing] : []), 'auto-api:purge-trash']
+      }
+      if (nitroConfig.experimental?.tasks) {
+        nitroConfig.tasks = { ...nitroConfig.tasks, 'auto-api:purge-trash': { handler: resolver.resolve('./runtime/server/tasks/purgeTrash') } }
+      }
     })
 
     const logger = useLogger('nuxt-auto-api', { level: options.debug ? 4 : 3 })
@@ -71,9 +85,13 @@ export default defineNuxtModule<ModuleOptions>({
         throw new Error(`[nuxt-auto-api] autoApi.multiTenancy.${removed} was removed: resolve the tenant on the server (set event.context.tenantId, ctx.user.${String(mt.userTenantField || mt.tenantIdField || 'organizationId')}, or ctx.tenant from a context extender). See the multi-tenancy docs.`)
       }
     }
-    for (const removed of ['hooks', 'exclude', 'include']) {
+    const replacements: Record<string, string> = {
+      hooks: ': register hooks on the resource (createModuleImport) or through a plugin',
+      extensions: ': list the plugins in autoApi.plugins (createRateLimitExtension is now createRateLimitPlugin, same options)',
+    }
+    for (const removed of ['hooks', 'exclude', 'include', 'extensions']) {
       if (removed in (options as Record<string, unknown>)) {
-        throw new Error(`[nuxt-auto-api] autoApi.${removed} was removed${removed === 'hooks' ? ': register hooks on the resource (createModuleImport) or through a plugin' : ''}.`)
+        throw new Error(`[nuxt-auto-api] autoApi.${removed} was removed${replacements[removed] ?? ''}.`)
       }
     }
 
@@ -111,21 +129,6 @@ export default defineNuxtModule<ModuleOptions>({
     // Collect plugin file paths from community modules via hook
     const pluginFilePaths: string[] = []
 
-    // addFile'd plugin files are imported by the generated `#nuxt-auto-api-plugins` virtual module.
-    // Inline them into the Nitro bundle so esbuild applies a full TypeScript transform (enums,
-    // parameter properties, etc.) instead of a strip-only load. This runs late enough that
-    // pluginFilePaths has been populated by the autoApi:registerPlugins hook (modules:done).
-    nuxt.hook('nitro:config', (nitroConfig) => {
-      if (pluginFilePaths.length === 0) return
-      nitroConfig.externals = nitroConfig.externals || {}
-      nitroConfig.externals.inline = nitroConfig.externals.inline || []
-      for (const filePath of pluginFilePaths) {
-        if (!nitroConfig.externals.inline.includes(filePath)) {
-          nitroConfig.externals.inline.push(filePath)
-        }
-      }
-    })
-
     // Determine user plugin source
     const userPlugins = options.plugins
     const inlinePlugins: AutoApiPlugin[] = []
@@ -142,6 +145,25 @@ export default defineNuxtModule<ModuleOptions>({
       if (typeof entry === 'string') userPluginFiles.push(resolveAlias(entry))
       else inlinePlugins.push(entry)
     }
+
+    // The generated registry and plugins modules live in the build dir, which Nitro keeps external in dev: Node
+    // would load them — and the resource files and plugin files they import — on its own, outside the bundle.
+    // Inline them (and the plugin files) into the Nitro bundle, as in production: esbuild applies a full
+    // TypeScript transform (enums, parameter properties, etc.) instead of a strip-only load, and Nitro's dev
+    // watcher sees the files, so editing `server/autoapi-plugins.ts` or a resource's `auth.ts` / `hooks.ts`
+    // rebuilds the server. This runs late enough that pluginFilePaths has been populated by the
+    // autoApi:registerPlugins hook (modules:done).
+    nuxt.hook('nitro:config', (nitroConfig) => {
+      nitroConfig.externals = nitroConfig.externals || {}
+      nitroConfig.externals.inline = nitroConfig.externals.inline || []
+      const generated = ['nuxt-auto-api-registry.mjs', 'nuxt-auto-api-plugins.mjs'].map(file => resolver.resolve(nuxt.options.buildDir, file))
+      for (const filePath of [...generated, ...userPluginFiles, ...pluginFilePaths]) {
+        if (!nitroConfig.externals.inline.includes(filePath)) {
+          nitroConfig.externals.inline.push(filePath)
+        }
+      }
+    })
+
     if (inlinePlugins.some(p => p.runtimeSetup && !p.source)) {
       logger.warn('A hand-written plugin listed in nuxt.config reaches the server as source: its runtimeSetup cannot use variables from nuxt.config. Prefer a file: plugins: \'~/server/autoapi-plugins\'')
     }
@@ -226,6 +248,10 @@ export {
   getMiddlewareForStage,
   getContextExtenders,
   getPluginHooks,
+  provideService,
+  useService,
+  hasService,
+  getNitroApp,
 } from ${JSON.stringify(resolver.resolve('./runtime/server/plugins/pluginRegistry.js'))}
 `,
       write: true,
@@ -282,6 +308,14 @@ export {
         filename: 'types/nuxt-auto-api-registry.d.ts',
         getContents: () => generateVirtualModuleTypes(resources),
       }, { nitro: true, nuxt: true })
+
+      // Row types for the client composables (`typedRows`): one entry per resource in the global AutoApiResourceRows.
+      if (options.typedRows) {
+        addTypeTemplate({
+          filename: 'types/nuxt-auto-api-rows.d.ts',
+          getContents: () => generateRowTypes(resources, resolver.resolve('./runtime/types/rows'), options.hiddenFields),
+        }, { nitro: false, nuxt: true })
+      }
 
       // Register virtual import alias for Nitro
       nuxt.options.alias['#nuxt-auto-api-registry'] = resolver.resolve(nuxt.options.buildDir, 'nuxt-auto-api-registry.mjs')
@@ -399,6 +433,15 @@ export {
           handler: resolver.resolve('./runtime/server/handlers/m2m/batch.entry'),
         })
       }
+
+      // Token introspection - GET /api/_token/introspect. Registered here rather than by the API token plugin,
+      // so it also exists when that plugin is registered from a plugins file (whose build phase never runs).
+      // Without the plugin the handler answers 404, as if the route did not exist.
+      addServerHandler({
+        route: `${prefix}/_token/introspect`,
+        method: 'get',
+        handler: resolver.resolve('./runtime/server/handlers/plugins/tokenIntrospect'),
+      })
 
       // Global permissions endpoint - GET /api/permissions
       // Returns permissions for all resources in a single request
@@ -569,6 +612,33 @@ export {}
 }
 
 /**
+ * The declaration that fills the global `AutoApiResourceRows` (see runtime/types/rows.ts): each resource's row is
+ * its table's select model as JSON, without its hidden fields. Exported for tests.
+ */
+export function generateRowTypes(
+  resources: ResourceRegistration[],
+  rowsTypesPath: string,
+  hiddenFields?: { global?: string[], resources?: Record<string, string[]> },
+): string {
+  const noExt = (path: string) => path.replace(/\.[cm]?[jt]s$/, '')
+  const entries = resources.flatMap((resource) => {
+    const schema = resource.schema as any
+    if (!schema?.__modulePath) return []
+    const hidden = [...new Set([...(hiddenFields?.global ?? []), ...(hiddenFields?.resources?.[resource.name] ?? []), ...(resource.hiddenFields ?? [])])]
+    const table = `typeof import(${JSON.stringify(noExt(ensureExtension(schema.__modulePath)))})[${JSON.stringify(schema.__exportName || resource.name)}]`
+    const omit = hidden.length ? `, ${hidden.map(f => JSON.stringify(f)).join(' | ')}` : ''
+    return [`    ${JSON.stringify(resource.name)}: import(${JSON.stringify(noExt(rowsTypesPath))}).AutoApiRow<${table}${omit}>`]
+  })
+  return `declare global {
+  interface AutoApiResourceRows {
+${entries.join('\n')}
+  }
+}
+export {}
+`
+}
+
+/**
  * Generate virtual module that exports plugin runtime setup functions.
  *
  * Sources (merged into a single `plugins` export):
@@ -584,11 +654,12 @@ function generatePluginsVirtualModule(opts: {
 }): string {
   const imports: string[] = []
   const spreadParts: string[] = []
+  const fileParts: string[] = []
 
   // 1. User files — each default-exports an array of AutoApiPlugin (or one plugin)
   opts.userFilePaths.forEach((filePath, index) => {
     imports.push(`import _userPlugins${index} from '${ensureExtension(filePath)}'`)
-    spreadParts.push(`...(Array.isArray(_userPlugins${index}) ? _userPlugins${index} : [_userPlugins${index}])`)
+    fileParts.push(`...(Array.isArray(_userPlugins${index}) ? _userPlugins${index} : [_userPlugins${index}])`)
   })
 
   // 2. Community module file paths — each default-exports a single plugin or array
@@ -596,7 +667,7 @@ function generatePluginsVirtualModule(opts: {
     const varName = `_modPlugins${index}`
     imports.push(`import ${varName} from '${ensureExtension(filePath)}'`)
     // Normalize: if module exports a single plugin, wrap in array
-    spreadParts.push(`...(Array.isArray(${varName}) ? ${varName} : [${varName}])`)
+    fileParts.push(`...(Array.isArray(${varName}) ? ${varName} : [${varName}])`)
   })
 
   // 3. Inline plugins — built-in factories are called again with their options (see inlinePluginSource)
@@ -605,13 +676,14 @@ function generatePluginsVirtualModule(opts: {
     spreadParts.push(...opts.inlineSources)
   }
 
-  const pluginsExpr = spreadParts.length > 0
-    ? `[\n  ${spreadParts.join(',\n  ')}\n]`
-    : '[]'
+  const list = (parts: string[]) => parts.length > 0 ? `[\n  ${parts.join(',\n  ')}\n]` : '[]'
 
+  // `filePlugins` is exported on its own so the runtime can tell which plugins came from files: their build
+  // phase never runs (see initPlugins).
   return `${imports.join('\n')}
 
-export const plugins = ${pluginsExpr}
+export const filePlugins = ${list(fileParts)}
+export const plugins = [...filePlugins, ...${list(spreadParts)}]
 `
 }
 

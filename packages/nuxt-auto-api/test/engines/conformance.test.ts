@@ -18,6 +18,7 @@ import { m2mListHandler } from '../../src/runtime/server/handlers/m2m/list'
 import { permissionsHandler } from '../../src/runtime/server/handlers/permissions'
 import { searchCondition } from '../../src/runtime/plugins/searchPlugin'
 import { createRevisionPlugin } from '../../src/runtime/plugins/revisionPlugin'
+import { recordRevisionIfPresent } from '../../src/runtime/server/utils/revisionRecord'
 import { makeContext } from '../helpers/context'
 import { ENGINES, type TestEngine } from './engines'
 
@@ -120,6 +121,27 @@ for (const spec of ENGINES) {
       expect(counts).toEqual({ true: 1, false: 2 })
     })
 
+    it('aggregate grouped by date buckets', async () => {
+      // Monday 5 Jan and Sunday 11 Jan 2026 are one week; 3 Feb is another month.
+      await t.db.insert((t.schema.full as any).projects).values([
+        { name: 'a', updatedAt: new Date('2026-01-05T10:00:00Z') },
+        { name: 'b', updatedAt: new Date('2026-01-11T12:00:00Z') },
+        { name: 'c', updatedAt: new Date('2026-02-03T08:30:00Z') },
+      ])
+      const by = async (groupBy: string) => {
+        const res: any = await aggregateHandler(ctx('projects', { operation: 'aggregate', query: { aggregate: 'count', groupBy } }))
+        return res.data.map((g: any) => [Object.values(g.group)[0], Number(g.count)])
+      }
+      expect(await by('updatedAt:month')).toEqual([['2026-01', 2], ['2026-02', 1]])
+      expect(await by('updatedAt:week')).toEqual([['2026-01-05', 2], ['2026-02-02', 1]])
+      expect(await by('updatedAt:day')).toEqual([['2026-01-05', 1], ['2026-01-11', 1], ['2026-02-03', 1]])
+      expect(await by('updatedAt:hour')).toEqual([['2026-01-05T10', 1], ['2026-01-11T12', 1], ['2026-02-03T08', 1]])
+      expect(await by('updatedAt:year')).toEqual([['2026', 3]])
+
+      const res: any = await aggregateHandler(ctx('projects', { operation: 'aggregate', query: { aggregate: 'count', groupBy: 'updatedAt:year,name' } }))
+      expect(Object.keys(res.data[0].group).sort()).toEqual(['name', 'updatedAt_year'])
+    })
+
     it('aggregates are numbers on every engine, grouped or not', async () => {
       const a = await project('A')
       const b = await project('B')
@@ -185,7 +207,12 @@ for (const spec of ENGINES) {
       const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
       const error: any = await bulkCreateHandler(ctx('tags', { operation: 'bulk', body: { items: [{ name: 'fresh-1' }, { name: 'fresh-2' }, { name: 'taken' }] } })).catch(e => e)
       spy.mockRestore()
-      expect(error.statusCode).toBe(400)
+      // a duplicate unique value: the conflict (409), on every engine — naming the field where the engine's error
+      // does (MySQL's names the index instead)
+      expect(error.statusCode).toBe(409)
+      expect(JSON.stringify(error.data)).toContain(['mysql', 'planetscale'].includes(spec.engine)
+        ? 'A record with these values already exists'
+        : 'A record with this name already exists')
       // the database's message (SQL, bound values of every item) stays on the server
       expect(JSON.stringify(error.data)).not.toMatch(/insert|fresh-1|params/i)
       expect((await rows('tags')).map((r: any) => r.name)).toEqual(['taken'])
@@ -194,7 +221,7 @@ for (const spec of ENGINES) {
     it('bulk update is all-or-nothing when the database rejects an item', async () => {
       const [a, b] = await tagsNamed('a', 'b')
       await expect(bulkUpdateHandler(ctx('tags', { operation: 'bulk', body: { items: [{ id: a.id, data: { name: 'renamed' } }, { id: b.id, data: { name: 'renamed' } }] } })))
-        .rejects.toMatchObject({ statusCode: 400 })
+        .rejects.toMatchObject({ statusCode: 409 })
       expect((await rows('tags')).map((r: any) => r.name).sort()).toEqual(['a', 'b'])
     })
 
@@ -295,6 +322,31 @@ for (const spec of ENGINES) {
       await expect(updateHandler(ctx('projects', { operation: 'update', params: { id: String(theirs.id) }, body: { name: 'x' }, ...as('org-a') }))).rejects.toMatchObject({ statusCode: 404 })
     })
 
+    it('tenant scoping: a write cannot reference another organization\'s row', async () => {
+      const auth = { projects: { permissions: { read: true, create: true } }, tasks: { permissions: { read: true, create: true, update: true } } }
+      const as = (org: string, all = false) => ({ auth, tenant: { id: org, field: 'organizationId', canAccessAllTenants: all }, autoApi: { multiTenancy: { enabled: true, tenantIdField: 'organizationId' } } } as any)
+      const mine: any = (await createHandler(ctx('projects', { operation: 'create', body: { name: 'mine' }, ...as('org-a') }))).data
+      const theirs: any = (await createHandler(ctx('projects', { operation: 'create', body: { name: 'theirs' }, ...as('org-b') }))).data
+
+      const task: any = (await createHandler(ctx('tasks', { operation: 'create', body: { projectId: mine.id, title: 'ok' }, ...as('org-a') }))).data
+      expect(task.projectId).toBe(mine.id)
+
+      // another tenant's project is answered like a project that does not exist
+      for (const projectId of [theirs.id, 999999]) {
+        const error: any = await createHandler(ctx('tasks', { operation: 'create', body: { projectId, title: 'x' }, ...as('org-a') })).catch(e => e)
+        expect(error).toMatchObject({ statusCode: 400, message: `projectId: projects ${projectId} not found`, data: { errors: [{ path: ['projectId'], message: `projects ${projectId} not found` }] } })
+      }
+      await expect(updateHandler(ctx('tasks', { operation: 'update', params: { id: String(task.id) }, body: { projectId: theirs.id }, ...as('org-a') })))
+        .rejects.toMatchObject({ statusCode: 400 })
+      await expect(bulkCreateHandler(ctx('tasks', { operation: 'bulk', body: { items: [{ projectId: mine.id, title: 'a' }, { projectId: theirs.id, title: 'b' }] }, ...as('org-a') })))
+        .rejects.toMatchObject({ statusCode: 400, data: { errors: [{ index: 1, error: `projectId: projects ${theirs.id} not found` }] } })
+      expect((await rows('tasks')).map((r: any) => r.projectId)).toEqual([mine.id])
+
+      // a caller who may access every tenant may link across them
+      const staff: any = (await createHandler(ctx('tasks', { operation: 'create', body: { projectId: theirs.id, title: 'staff' }, ...as('org-a', true) }))).data
+      expect(staff.projectId).toBe(theirs.id)
+    })
+
     it('update stamps updatedAt as a real date', async () => {
       const p = await project()
       const before = Date.now() - 2000
@@ -361,6 +413,20 @@ for (const spec of ENGINES) {
       expect(errors).toEqual([])
       const revs = (await rows('revisions')).sort((a: any, b: any) => a.version - b.version)
       expect(revs.map((r: any) => [r.version, r.data.name])).toEqual([[3, 'v3'], [4, 'v4']])
+    })
+
+    it('recovery paths number their revisions on every engine', async () => {
+      const p = await project('restored')
+      const errors: unknown[] = []
+      const spy = vi.spyOn(console, 'error').mockImplementation((...a) => {
+        errors.push(a)
+      })
+      const c = ctx('projects', { operation: 'update' })
+      await recordRevisionIfPresent(c, 'projects', p.id, 'restore', p)
+      await recordRevisionIfPresent(c, 'projects', p.id, 'restore', p)
+      spy.mockRestore()
+      expect(errors).toEqual([])
+      expect((await rows('revisions')).map((r: any) => r.version).sort()).toEqual([1, 2])
     })
 
     it('per-record permissions: resource permission AND row visibility AND objectLevel, per operation', async () => {

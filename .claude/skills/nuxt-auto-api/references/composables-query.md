@@ -4,6 +4,8 @@ All query composables use **TanStack Query (Vue Query)** under the hood and are 
 
 `@tanstack/vue-query` is an optional peer dependency: the app installs it. With `autoApi: { vueQuery: false }` none of these composables exist (no plugin, no vue-query in the bundle) — only `useAutoApiPath()` and `useAutoApiFetch()` are auto-imported, for `useFetch(path('posts'))`. The admin panel requires `vueQuery` on.
 
+**Row types:** with `autoApi.typedRows: true`, `useAutoApiList('posts')` / `useAutoApiGet` / `useAutoApiInfinite` type their rows from the resource's table (JSON shape: dates are strings; hidden fields left out) and need no `<T>`. Pass `<T>` when the request uses `include` or `fields`. A non-literal resource name stays `any`. Without the option, rows are `any` unless `<T>` is given.
+
 ---
 
 ## `useAutoApiList<T>` — Fetch a list
@@ -23,7 +25,8 @@ interface ListQueryParams {
   filter?: Record<string, any>      // field equality or operator filters
   sort?: string | string[]          // field name, prefix '-' for descending
   page?: number                     // offset pagination page number
-  limit?: number                    // items per page (default: 20, max: 100)
+  limit?: number                    // items per page (default: 20, max: pagination.maxLimit = 100; a larger
+                                    // one is cut to it and the response says `meta.clamped: true`)
   cursor?: string                   // cursor pagination (instead of page)
   include?: string | string[]       // relation names to load
   fields?: string | string[]        // select only these fields

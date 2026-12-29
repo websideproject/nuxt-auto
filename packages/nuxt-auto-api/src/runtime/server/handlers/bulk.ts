@@ -4,7 +4,8 @@ import type { HandlerContext, BulkOperationResponse } from '../../types'
 import { getSoftDeleteColumn, buildSoftDeleteUpdates } from '../utils/softDelete'
 import { planCascadeSoftDelete } from '../utils/softDeleteCascade'
 import { atomicWritesFor, type Write } from '../utils/atomicWrites'
-import { executeBeforeHook, executeAfterHook } from '../utils/executeHooks'
+import { executeBeforeHook, executeAfterHook, executeAfterHookWithTransform } from '../utils/executeHooks'
+import { parseJsonColumns } from '../utils/parseJsonColumns'
 import { filterHiddenFields } from '../utils/filterHiddenFields'
 import { filterReadableFields } from '../utils/fieldPermissions'
 import { assertResourcePermission } from '../utils/permissions'
@@ -13,6 +14,7 @@ import { findAuthorizedRow } from '../utils/rowAccess'
 import { insertReturningQuery, updateReturningQuery } from '../utils/returning'
 import { serializeResponse } from '../utils/serializeResponse'
 import { primaryKeyColumn, primaryKeyName } from '../utils/table'
+import { conflictFromUniqueViolation } from '../utils/uniqueViolation'
 import { prepareCreateData } from './create'
 import { prepareUpdateData, withUpdatedAt } from './update'
 
@@ -66,6 +68,9 @@ async function runBatch<T>(
   const results: T[] = []
   const errors: BulkItemError[] = []
 
+  // A duplicate unique value is reported as the conflict it is (409, naming the field), like a single write.
+  const table = context.schema?.[context.resource]
+
   if (!transactional) {
     for (let i = 0; i < count; i++) {
       try {
@@ -73,7 +78,7 @@ async function runBatch<T>(
         results.push(await item.finish(await atomicWritesFor(context, item.writes)))
       }
       catch (error) {
-        errors.push(itemError(i, error, idOf(i)))
+        errors.push(itemError(i, conflictFromUniqueViolation(error, table), idOf(i)))
       }
     }
     return { results, errors }
@@ -98,10 +103,11 @@ async function runBatch<T>(
   catch (error: any) {
     // The item is known when the engine ran the statements one by one; a D1 batch fails as a whole.
     const index = typeof error?.writeIndex === 'number' ? owner[error.writeIndex] : undefined
+    const reported = conflictFromUniqueViolation(error, table) as any
     throw createError({
-      statusCode: 400,
+      statusCode: reported === error ? 400 : 409,
       message: 'Bulk operation failed (rolled back)',
-      data: { errors: [index !== undefined ? itemError(index, error, idOf(index)) : { error: clientMessage(error) }] },
+      data: { errors: [index !== undefined ? itemError(index, reported, idOf(index)) : { error: clientMessage(reported), statusCode: reported?.statusCode }] },
     })
   }
 
@@ -131,10 +137,8 @@ export async function bulkCreateHandler(context: HandlerContext): Promise<BulkOp
     data = await executeBeforeHook('create', context, data)
     return {
       writes: [tx => insertReturningQuery(tx, table, data)],
-      finish: async ([[created]]) => {
-        await executeAfterHook('create', context, created)
-        return created
-      },
+      // Like POST /api/[resource]: an afterCreate hook may replace the returned row.
+      finish: async ([[created]]) => executeAfterHookWithTransform('create', context, parseJsonColumns(created, context)),
     }
   })
   return respond(context, results, items.length, errors)
@@ -155,15 +159,17 @@ export async function bulkUpdateHandler(context: HandlerContext): Promise<BulkOp
     const existing = await findAuthorizedRow(context, resource, items[i]!.id)
     const id = existing[primaryKeyName(table)]
     let data = await prepareUpdateData(context, table, items[i]!.data)
+    context.existing = existing
     data = await executeBeforeHook('update', context, data, id)
     // A body made only of server-owned columns changes nothing (and an empty SET is invalid SQL).
     const set = Object.keys(data).length === 0 ? null : withUpdatedAt(table, data)
     return {
       writes: set ? [tx => updateReturningQuery(tx, table, id, set)] : [],
+      // Like PATCH /api/[resource]/:id: an afterUpdate hook may replace the returned row.
       finish: async ([rows]) => {
-        const updated = rows?.[0] ?? existing
-        await executeAfterHook('update', context, updated)
-        return updated
+        // The after-hooks run once the whole batch is written: point `existing` at this item's row again.
+        context.existing = existing
+        return executeAfterHookWithTransform('update', context, parseJsonColumns(rows?.[0] ?? existing, context))
       },
     }
   }, i => items[i]?.id)
@@ -190,6 +196,7 @@ export async function bulkDeleteHandler(context: HandlerContext): Promise<BulkOp
     const existing = await findAuthorizedRow(context, resource, ids[i]!, { softDeleted: purge ? 'include' : 'exclude' })
     const id = existing[primaryKeyName(table)]
     const pkWhere = eq(primaryKeyColumn(table), id)
+    context.existing = existing
     await executeBeforeHook('delete', context, undefined, id)
     const writes: Write[] = []
     if (softCol && !purge) {
@@ -203,6 +210,7 @@ export async function bulkDeleteHandler(context: HandlerContext): Promise<BulkOp
     return {
       writes,
       finish: async () => {
+        context.existing = existing
         await executeAfterHook('delete', context, undefined, id)
         return { id, deleted: true }
       },

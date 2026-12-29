@@ -33,6 +33,15 @@ Default (no mapUser): `{ id, email, roles, permissions, organizationId: session.
 better-auth's `member` row: `auth.api.getActiveMember({ headers })` per request, or cache a `{orgId: role}` map on
 the user (`additionalFields`) and read it in `mapUser` (zero queries).
 
+`getPermissions(user, session, ctx)` may be async and gets the context (`ctx.user` already mapped, `ctx.db`): resolve
+org roles (built-in from code, custom from better-auth's `organizationRole`) to `<resource>:<capability>` strings
+there, once, and let resources name capabilities. The api-token plugin's `getPermissions(userRow, tokenRow, ctx)` is
+the same for a key's owner; it runs on every request (cache hits too) and its result is NARROWED by the key's scopes
+(`narrowByScopes`): a key never holds more than its person; a `*` person's key holds its scopes, wildcard ones too
+(`*:read` reads everything). A named endpoint also passes a `resource:endpointName` scope, and
+`createEndpoint({ scope })` is the permission the endpoint is authorized by, the person's and the token's alike, in place
+of its operation's (see advanced.md).
+
 ## Declarative policies (permission objects)
 
 A permission may be a plain object; a registered evaluator decides it (return `undefined` = "not mine"; unclaimed =
@@ -242,7 +251,8 @@ export const postsAuth: ResourceAuthConfig = {
 
 First-class permission keys for soft-deletable resources (same value types as read/create/update/delete;
 entitlement-gate objects work too). Optional typed `softDelete{}` block is the alternative home + holds
-`cascade`/`retentionDays`.
+`cascade`/`retentionDays` (trash older than that is hard-deleted by the `auto-api:purge-trash` Nitro task — schedule it with
+`autoApi.trashPurge: { schedule: '0 3 * * *' }`, or call `purgeExpiredTrash({ db? })` from your own task, e.g. on D1).
 
 ```ts
 export const articlesAuth: ResourceAuthConfig = {

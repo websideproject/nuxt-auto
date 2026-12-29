@@ -109,9 +109,31 @@ export interface AutoApiOptions {
   m2m?: M2MConfig
 
   /**
+   * Fill `createdBy` / `updatedBy` (the `audit()` schema preset) from the request user on tables that have those
+   * columns. Set `false` to leave them alone. @default true
+   */
+  auditStamps?: boolean
+
+  /**
+   * Hard-delete trashed rows past their resource's `softDelete.retentionDays` on a schedule. Setting `schedule`
+   * (a cron expression, e.g. `'0 3 * * *'`) turns on Nitro tasks and schedules the `auto-api:purge-trash` task;
+   * without it the task is still available (`nuxi task run`) when your app enables `nitro.experimental.tasks`.
+   */
+  trashPurge?: {
+    schedule?: string
+  }
+
+  /**
    * Log registration and plugin details at build time. @default false
    */
   debug?: boolean
+
+  /**
+   * Type the rows the client composables return from the registered tables: `useAutoApiList('posts')` then needs no
+   * type argument. A row is the table's select model as JSON (dates are strings), without the resource's hidden
+   * fields. An explicit type argument still wins. @default false
+   */
+  typedRows?: boolean
 
   /**
    * Hidden fields configuration (global)
@@ -433,10 +455,30 @@ export interface HandlerContext {
   result?: unknown
 
   /**
+   * The row an update, delete or restore acts on, as it was before the write. The handler loads it to authorize the
+   * request, so a `beforeUpdate` / `afterUpdate` / `beforeDelete` / `afterDelete` hook reads it here instead of
+   * selecting it again. On a bulk route it is the row of the item the hook runs for.
+   */
+  existing?: Record<string, any>
+
+  /**
    * How the current request was authenticated (e.g. 'session', 'api-token').
    * Set by auth plugins/context extenders.
    */
   authMethod?: string
+
+  /**
+   * The named gate of a `createEndpoint` route (`endpointName`), so a request can be matched against
+   * `<resource>:<endpointName>` (an API token's scope, a permission string). Unset on generated routes.
+   */
+  endpointName?: string
+
+  /**
+   * The permission a `createEndpoint` route is authorized by (its `scope`), for the person and for an API token, in place
+   * of the one its operation implies. A `objectLevel` rule can read it to judge the row by the same word. Unset on
+   * generated routes.
+   */
+  endpointScope?: string
 
   /**
    * Additional SQL filters to merge into the list handler's WHERE clause.
@@ -526,6 +568,8 @@ export interface ListResponse<T = any> {
     total?: number
     page?: number
     limit?: number
+    /** `true` when the request asked for more rows than `pagination.maxLimit`: `limit` is what was applied. */
+    clamped?: boolean
     // Cursor pagination
     cursor?: string
     nextCursor?: string

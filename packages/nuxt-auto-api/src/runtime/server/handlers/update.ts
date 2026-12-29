@@ -10,6 +10,7 @@ import { protectedFieldsFor, stripProtectedFields } from '../utils/protectedFiel
 import { updateReturning } from '../utils/returning'
 import { serializeResponse } from '../utils/serializeResponse'
 import { hasColumn, primaryKeyName } from '../utils/table'
+import { assertReferencesInTenant } from '../utils/tenantReferences'
 
 /**
  * Prepare one update body: drop server-owned columns (primary key, tenant, soft-delete, audit, createdAt)
@@ -21,6 +22,7 @@ export async function prepareUpdateData(context: HandlerContext, table: any, bod
   }
   const data = stripProtectedFields(body, protectedFieldsFor(context, context.resource, table, 'update'))
   await assertWritableFields(data, context)
+  await assertReferencesInTenant(context, table, data)
   return data
 }
 
@@ -47,6 +49,7 @@ export async function updateHandler(context: HandlerContext): Promise<SingleResp
     softDeleted: (await canViewSoftDeleted(context)) ? 'include' : 'exclude',
   })
   const id = existing[primaryKeyName(table)]
+  context.existing = existing
 
   let data = await prepareUpdateData(context, table, context.validated.body)
   data = await executeBeforeHook('update', context, data, id)

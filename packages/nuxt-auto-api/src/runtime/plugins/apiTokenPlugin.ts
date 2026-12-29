@@ -3,8 +3,8 @@ import { createError, getHeader, readBody } from 'h3'
 import { eq } from 'drizzle-orm'
 import { pluginFromFactory } from '../types/plugin'
 import type { AutoApiPlugin } from '../types/plugin'
-import { registerPluginRoutes } from './pluginRoutes'
 import { addProtectedFields } from '../server/plugins/pluginRegistry'
+import { patternCovers } from '../server/utils/permissionPatterns'
 import type { AuthUser, HandlerContext } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -14,11 +14,20 @@ import type { AuthUser, HandlerContext } from '../types'
 export interface ApiTokenResourceConfig {
   /** Column that stores the hashed secret. @default 'key' */
   secretField?: string
+  /**
+   * Column for a display hint of the issued token (`sk_...a1b2`: its prefix and last 4 characters), written on
+   * create and rotate. Reads show the secret column as this hint. Without it they show only the prefix (`sk_...`):
+   * the stored value is a hash, and none of its characters belong to the token the user was given.
+   */
+  hintField?: string
   /** Foreign key linking to the user who owns this token. @default { field: 'userId', resource: 'users' } */
   userRelation?: {
     /** FK column name on the token table. @default 'userId' */
     field?: string
-    /** User resource/table name. @default 'users' */
+    /**
+     * User resource name, or the export name of a table in the schema passed to `drizzle()` — the user table
+     * usually is not a registered resource (that would expose CRUD routes for it). @default 'users'
+     */
     resource?: string
   }
   /** Column for organization/team scoping (team tokens). */
@@ -66,10 +75,21 @@ export interface ApiTokenPluginOptions {
 
   /** Debounce window for `lastUsedAt` writes. @default 60_000 (1 min) */
   lastUsedDebounceMs?: number
-  /** Map a DB user row to `AuthUser`. */
-  mapUser?: (dbRow: any) => AuthUser
-  /** Extract permission strings from a user row. */
-  getPermissions?: (dbRow: any) => string[]
+  /**
+   * Map a DB user row to `AuthUser`. The matched token row comes second, so a token pinned to an organization
+   * can put it on the user the way a session would.
+   */
+  mapUser?: (dbRow: any, tokenRow: any) => AuthUser
+  /**
+   * The token owner's permission strings. Receives their user row, the token row and the request context, with
+   * `context.user` and the token's tenant already set, and may be async: where roles live in the database (an
+   * organization's custom roles), read them here through `context.db`. Runs on every request, a cached token's
+   * too, so a changed role counts at once; the rows it receives may be up to the cache's TTL old.
+   *
+   * The result is then narrowed by the token's scopes (`narrowByScopes`): a token never holds a permission its
+   * person lacks, and holds only what its scopes cover.
+   */
+  getPermissions?: (dbRow: any, tokenRow: any, context: HandlerContext) => string[] | Promise<string[]>
 }
 
 // ---------------------------------------------------------------------------
@@ -84,9 +104,31 @@ function generateRawToken(prefix: string, length: number): string {
   return prefix + randomBytes(length).toString('hex')
 }
 
-function maskToken(raw: string, visibleEnd = 4): string {
-  if (raw.length <= visibleEnd) return raw
-  return raw.slice(0, raw.indexOf('_') + 1 || 0) + '...' + raw.slice(-visibleEnd)
+/** `sk_...a1b2` — the prefix and the last 4 characters of a raw token, safe to store and show. */
+function tokenHint(raw: string, prefix: string): string {
+  return `${prefix}...${raw.slice(-4)}`
+}
+
+/**
+ * Whether a token scope covers a permission string: `*`, the string itself, `<resource>:*` or `*:<capability>`.
+ * Strings without a `:` (role-style, `admin`) are covered only by `*` or themselves.
+ */
+export function scopeCovers(scope: string, permission: string): boolean {
+  return patternCovers(scope, permission)
+}
+
+/**
+ * A token's permissions: its person's strings, narrowed to what its scopes cover. No scopes (or `*`): the person's
+ * strings unchanged. A person holding `*` gets the token's scopes instead of `*`, wildcard scopes included: a
+ * `*:read` token of a super-admin holds `*:read`, which covers every `<resource>:read` (see `evaluatePermission`).
+ */
+export function narrowByScopes(held: string[], scopes: string[] | null | undefined): string[] {
+  if (!scopes || scopes.includes('*')) return held
+  const kept = held.filter(p => scopes.some(s => scopeCovers(s, p)))
+  if (held.includes('*')) {
+    for (const s of scopes) if (!kept.includes(s)) kept.push(s)
+  }
+  return kept
 }
 
 function parseScopes(value: unknown): string[] | null {
@@ -112,7 +154,9 @@ interface CachedToken {
   resource: string
   recordId: string | number
   user: AuthUser
-  permissions: string[]
+  /** The owner's and the token's rows, for `getPermissions` on each request. */
+  userRow: any
+  tokenRow: any
   scopes: string[] | null
   orgId: string | number | null
   expiresAt: Date | null
@@ -195,7 +239,7 @@ class TokenCache {
  * - Token rotation (`{ _rotate: true }` on update)
  * - Expiry, lastUsedAt tracking, in-memory cache
  * - Organization/team token support (sets context.tenant)
- * - Introspection endpoint (`GET /api/_token/introspect`)
+ * - Introspection endpoint (`GET /api/_token/introspect`, registered by the module — works inline and from a file)
  *
  * @example
  * ```ts
@@ -243,16 +287,16 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
     }
   }
 
+  /** A stored row as a client sees it: the secret column shows the hint, never characters of the hash. */
+  function masked(c: ReturnType<typeof cfg>, row: any): any {
+    if (!row || !row[c.secretField]) return row
+    const hint = (c.hintField && row[c.hintField]) || `${tokenPrefix}...`
+    return { ...row, [c.secretField]: hint }
+  }
+
   return pluginFromFactory('createApiTokenPlugin', [options], {
     name: 'api-token',
     version: '2.0.0',
-
-    // -------------------------------------------------------------------
-    // Build-time: register introspection endpoint
-    // -------------------------------------------------------------------
-    buildSetup(ctx) {
-      registerPluginRoutes(ctx, 'apiToken', {}, [{ path: '/_token/introspect', method: 'get', handler: 'tokenIntrospect' }])
-    },
 
     // -------------------------------------------------------------------
     // Runtime setup
@@ -263,6 +307,12 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
       // Debounce tracker for lastUsedAt writes
       const lastUsedTimestamps = new Map<string, number>() // "resource:id" → epoch
+
+      /** The person's strings (on every request: a changed role counts at once), narrowed by the token's scopes. */
+      async function permissionsFor(context: HandlerContext, user: AuthUser, userRow: any, tokenRow: any, scopes: string[] | null): Promise<string[]> {
+        const held = getPermissions ? await getPermissions(userRow, tokenRow, context) : (user.permissions || [])
+        return narrowByScopes(held, scopes)
+      }
 
       // ---------------------------------------------------------------
       // A. Context extender — Bearer token authentication
@@ -304,7 +354,6 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
               console.log(`[api-token] Cache hit — user=${cached.user.email || cached.user.id} scopes=${JSON.stringify(cached.scopes)}`)
               context.user = cached.user
-              context.permissions = cached.permissions
               ;(context as any)._tokenScopes = cached.scopes
               context.authMethod = 'api-token'
 
@@ -318,6 +367,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
                   canAccessAllTenants: false,
                 }
               }
+              context.permissions = await permissionsFor(context, cached.user, cached.userRow, cached.tokenRow, cached.scopes)
 
               // Fire-and-forget lastUsedAt update
               updateLastUsed(context, cached.resource, cached.recordId)
@@ -355,9 +405,13 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               if (expiresAt.getTime() < Date.now()) return
             }
 
-            // Load user
-            const userTable = context.schema[c.userResource]
-            if (!userTable) continue
+            // Load user — a registered resource, else any table in the full Drizzle schema
+            const userTable = context.schema[c.userResource] ?? (context.db as any)?._?.fullSchema?.[c.userResource]
+            if (!userTable) {
+              // A misconfiguration, not a bad token: every token in this table would be refused, so say so.
+              console.error(`[api-token] User table "${c.userResource}" (userRelation.resource of "${resName}") is neither a resource nor in the Drizzle schema — token refused`)
+              continue
+            }
 
             const userId = tokenRecord[c.userField]
             const [userRow] = await context.db
@@ -369,7 +423,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
             // Map user
             const user: AuthUser = mapUser
-              ? mapUser(userRow)
+              ? mapUser(userRow, tokenRecord)
               : {
                   id: userRow.id,
                   email: userRow.email,
@@ -378,20 +432,13 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
                   ...userRow,
                 }
 
-            const permissions = getPermissions
-              ? getPermissions(userRow)
-              : (user.permissions || [])
-
             const scopes = c.scopeField ? parseScopes(tokenRecord[c.scopeField]) : null
             const orgId = c.orgField ? tokenRecord[c.orgField] ?? null : null
             const expiresAt = c.expiresField && tokenRecord[c.expiresField]
               ? new Date(tokenRecord[c.expiresField])
               : null
 
-            console.log(`[api-token] Authenticated: user=${user.email || user.id} role=${(user as any).role} scopes=${JSON.stringify(scopes)} permissions=${JSON.stringify(permissions)}`)
-
             context.user = user
-            context.permissions = permissions
             ;(context as any)._tokenScopes = scopes
             context.authMethod = 'api-token'
 
@@ -404,6 +451,8 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
                 canAccessAllTenants: false,
               }
             }
+            context.permissions = await permissionsFor(context, user, userRow, tokenRecord, scopes)
+            console.log(`[api-token] Authenticated: user=${user.email || user.id} scopes=${JSON.stringify(scopes)} permissions=${JSON.stringify(context.permissions)}`)
 
             // Cache the result
             if (cache) {
@@ -412,7 +461,8 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
                 resource: resName,
                 recordId: tokenRecord.id,
                 user,
-                permissions,
+                userRow,
+                tokenRow: tokenRecord,
                 scopes,
                 orgId,
                 expiresAt,
@@ -452,26 +502,26 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               return
             }
 
-            // Map operations
-            const op = (context.operation === 'list' || context.operation === 'get')
-              ? 'read'
-              : context.operation
+            // The endpoint's declared scope, else the operation's (list / get → read)
+            const op = context.endpointScope
+              ?? ((context.operation === 'list' || context.operation === 'get') ? 'read' : context.operation)
 
             const resource = context.resource
+            // A `scope` with a colon is already the whole permission (`workspace:settings`).
+            const needs = String(op).includes(':') ? String(op) : `${resource}:${op}`
 
-            // Check if any scope matches
+            // A scope for the operation, or for the endpoint's named gate (`studioReleases:cut`).
             const allowed = scopes.some(s =>
-              s === `${resource}:${op}`
-              || s === `${resource}:*`
-              || s === `*:${op}`,
+              scopeCovers(s, needs)
+              || (!!context.endpointName && scopeCovers(s, `${resource}:${context.endpointName}`)),
             )
 
-            console.log(`[api-token:scope] ${resource}:${op} — scopes=${JSON.stringify(scopes)} — ${allowed ? 'ALLOWED' : 'DENIED'}`)
+            console.log(`[api-token:scope] ${needs}${context.endpointName ? ` (${context.endpointName})` : ''} — scopes=${JSON.stringify(scopes)} — ${allowed ? 'ALLOWED' : 'DENIED'}`)
 
             if (!allowed) {
               throw createError({
                 statusCode: 403,
-                message: `Token scope does not allow ${resource}:${op}`,
+                message: `Token scope does not allow ${needs}`,
               })
             }
           },
@@ -489,7 +539,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
         // The hash, the owner and the organization are written by the hooks below, never by a request body:
         // declared server-owned, they are not required by the generated create schema (a client sends only
         // `name` / `scopes`) and are dropped from bodies.
-        addProtectedFields(resName, [c.secretField, c.userField, ...(c.orgField ? [c.orgField] : [])])
+        addProtectedFields(resName, [c.secretField, c.userField, ...(c.orgField ? [c.orgField] : []), ...(c.hintField ? [c.hintField] : [])])
 
         // `{ _rotate: true }` is not a column, so update validation drops it before the hooks run. Read it from
         // the raw body first (h3 caches the body, so validation still reads it).
@@ -517,6 +567,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
             // caller's — never taken from the body, where they would let anyone mint a key for someone else.
             if (!context.user) throw createError({ statusCode: 401, message: 'Authentication required to create a token' })
             const result: any = { ...data, [c.secretField]: hashed, [c.userField]: context.user.id }
+            if (c.hintField) result[c.hintField] = tokenHint(rawToken, tokenPrefix)
             if (c.orgField) result[c.orgField] = context.tenant?.id ?? null
 
             return result
@@ -531,19 +582,14 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
             return result
           },
 
-          // -- afterGet: mask the hash ---------------------------------
+          // -- afterGet / afterList: never the hash, the hint instead ----
           afterGet(result: any, _context: HandlerContext) {
-            if (!result || !result[c.secretField]) return result
-            return { ...result, [c.secretField]: maskToken(result[c.secretField]) }
+            return masked(c, result)
           },
 
-          // -- afterList: mask the hash --------------------------------
           afterList(results: any[], _context: HandlerContext) {
             if (!results) return results
-            return results.map((item) => {
-              if (!item[c.secretField]) return item
-              return { ...item, [c.secretField]: maskToken(item[c.secretField]) }
-            })
+            return results.map(item => masked(c, item))
           },
 
           // -- beforeUpdate: block secret writes, support rotation ------
@@ -559,11 +605,13 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               const rawToken = generateRawToken(tokenPrefix, tokenLength)
               const hashed = hashToken(rawToken, hashAlgorithm)
               updated[c.secretField] = hashed
+              if (c.hintField) updated[c.hintField] = tokenHint(rawToken, tokenPrefix)
               ;(context as any)._rawToken = rawToken
             }
             else {
-              // Block direct writes to the secret field
+              // Block direct writes to the secret field (and its hint)
               Reflect.deleteProperty(updated, c.secretField)
+              if (c.hintField) Reflect.deleteProperty(updated, c.hintField)
             }
 
             return updated
@@ -579,10 +627,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
               }
               return { ...result, [c.secretField]: rawToken }
             }
-            if (result?.[c.secretField]) {
-              return { ...result, [c.secretField]: maskToken(result[c.secretField]) }
-            }
-            return result
+            return masked(c, result)
           },
 
           // -- afterDelete: invalidate cache ----------------------------
@@ -631,6 +676,7 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
           // Include non-sensitive fields
           if (record.name) result.name = record.name
+          if (c.hintField && record[c.hintField]) result.hint = record[c.hintField]
           if (c.scopeField && record[c.scopeField]) {
             result.scopes = parseScopes(record[c.scopeField])
           }

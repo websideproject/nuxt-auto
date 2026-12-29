@@ -15,7 +15,7 @@ const { data, isLoading } = useAutoApiAggregate<AggregateResponse>(
 ```ts
 interface AggregateOptions {
   aggregate: string | string[]       // 'count', 'count(field)', 'sum(field)', 'avg(field)', 'min(field)', 'max(field)'
-  groupBy?: string | string[]
+  groupBy?: string | string[]       // columns, or date buckets '<field>:hour|day|week|month|year' → group key '<field>_<bucket>'
   having?: Record<string, any>       // on aggregate ALIASES: { count: { $gt: 5 } }
   filter?: Record<string, any>       // WHERE before aggregation (readable columns only)
 }
@@ -34,7 +34,7 @@ useAutoApiAggregate('orders', { aggregate: 'sum(amount)', groupBy: 'status' })
 
 useAutoApiAggregate('orders', {
   aggregate: ['count', 'sum(amount)', 'avg(amount)'],
-  groupBy: ['month', 'region'],
+  groupBy: ['createdAt:month', 'region'],   // group: { createdAt_month: '2024-01', region }; buckets sorted ascending
   having: { count: { $gt: 5 } },
   filter: { status: 'completed' },
 })
@@ -139,19 +139,25 @@ export default createEndpoint({
   handler: async (ctx) => {
     // The gate does NOT scope rows — apply the same row rules as the list:
     const rows = await ctx.db.select().from(posts).where(rowScope(ctx, 'posts', posts))
-    // Responses are NOT filtered for you: strip hidden + unreadable fields like the generated routes do
-    const visible = await filterReadableFields(filterHiddenFields(rows, ctx), ctx)
-    return ctx.queryParams.format === 'csv' ? toCsv(visible) : visible
+    // The result is filtered for you (hidden + unreadable fields), like the generated routes
+    return ctx.queryParams.format === 'csv' ? toCsv(await filterReadableFields(filterHiddenFields(rows, ctx), ctx)) : rows
   },
 })
 ```
 
-- Resource-bound: auth + plugin middleware + the resource's permission for `operation` + validation, then your handler.
-- `endpointName`: `authorization.custom[name].permissions` decides the ops it declares; undeclared ops fall back to the resource gate.
-- Standalone (no `resource`) and `getAutoApiContext(event)`: caller resolved, **nothing authorized** — gate it yourself.
+- Resource-bound: auth + plugin middleware + the permission check + validation, then your handler.
+- **`scope` is the permission** (person and API token), so there's no permission code in the handler: `read`/`create`/`update`/`delete` = the resource's rule; another word = `permissions[word]` if declared, else the held `<resource>:<word>`; a string with a colon = that permission, whatever the resource. Without it the operation decides, from the HTTP method. Prefer it to `skipAuthorization` + hand-written checks. Every route file needs a method suffix (`x.post.ts`), since a file without one answers every method.
+- **`row: 'id'`** loads the row the route names as `ctx.row` (missing/hidden 404, `objectLevel` 403), after the permission check. `objectLevel` can read `ctx.endpointScope` to judge by the endpoint's permission.
+- **`refusal`** words the 403 a signed-in person gets (permission check and `authorize`); a rule's own thrown error keeps its message.
+- `skipAuthorization` is for endpoints with no permission at all: public ones, webhooks checked by signature.
+- **`requireUser: true`** answers 401 to an anonymous caller before the handler: with `skipAuthorization` it is the "any signed-in caller, own rows" endpoint, with no `if (!ctx.user)` in the handler. It adds to the permission check, never replaces it.
+- A unique-constraint violation thrown by the handler is a **409** naming the field, as on the generated routes.
+- `endpointName`: `authorization.custom[name].permissions` decides the ops it declares; undeclared ops fall back to `scope`, then the resource gate.
+- Standalone (no `resource`) and `getAutoApiContext(event)`: caller resolved, **nothing authorized** but a whole-permission `scope` (`'reports:export'`; a bare word throws at startup) — otherwise gate it yourself.
 - Handlers return the payload; `responseFormat: 'auto'` (default) wraps it in `{ data }`. Never hand-wrap.
-- The response is NOT filtered: `findAuthorizedRow` / `ctx.db` return whole rows — pass them through `filterHiddenFields(rows, ctx)` and `await filterReadableFields(rows, ctx)`.
-- Resource-bound `ctx.params` holds only `id` and `relation`; read other route segments with `getRouterParam(event, …)`.
+- Resource-bound responses ARE filtered: hidden fields (anywhere in the payload) + `fields[x].read`-denied fields (on the returned row/rows) are removed — `filterResponse: false` opts out, `filterResponse: true` opts a standalone endpoint in. A Response/stream/Blob (`responseFormat: 'raw'`) is sent as is. Filter by hand only what you turn into non-JSON yourself (CSV above).
+- `ctx.params` holds every route segment (`ctx.params.slug` in `[slug].get.ts`), plus `id` / `relation`.
+- A `pre-execute` `context.shortCircuit` (cache plugin hit) skips the handler; `post-execute` sees `context.result`.
 
 ### Row access helpers
 
@@ -171,15 +177,10 @@ export default createEndpoint({
 ```ts
 export default createEndpoint({
   resource: 'webhooks',
-  operation: 'get',
   endpointName: 'secret',
-  authorize: async (ctx) => {
-    const hook = await findAuthorizedRow(ctx, 'webhooks', ctx.params.id)  // 404/403 thrown for you
-    ctx.requestMeta ??= {}
-    ctx.requestMeta.webhook = hook   // stash for the handler
-    return hook.userId === ctx.user?.id
-  },
-  handler: async ctx => ({ secret: ctx.requestMeta!.webhook.secretHint }),
+  row: 'id',                                    // 404/403 thrown for you
+  authorize: ctx => ctx.row.userId === ctx.user?.id,
+  handler: async ctx => ({ secret: ctx.row.secretHint }),
 })
 ```
 
@@ -190,9 +191,13 @@ interface EndpointOptions<TBody, TQuery, TResponse> {
   resource?: string
   operation?: HandlerContext['operation']
   endpointName?: string
+  scope?: string                // the permission it's authorized by: person and token
+  row?: string                  // route param naming a row: ctx.row, 404/403 like GET /:id
+  refusal?: string              // what a refused signed-in person is told
   body?: ZodSchema
   query?: ZodSchema
-  skipAuthorization?: boolean   // the resource gate only — you still scope rows
+  skipAuthorization?: boolean   // no permission check (a scope still binds a token) — you still scope rows
+  requireUser?: boolean         // 401 for an anonymous caller, before the body is read
   skipValidation?: boolean      // query validation only — a body is never checked against the table; use `body`
   authorize?: (ctx, event) => boolean | Promise<boolean>
   handler: (ctx, event) => Promise<TResponse> | TResponse

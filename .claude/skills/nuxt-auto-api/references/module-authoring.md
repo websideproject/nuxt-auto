@@ -169,8 +169,8 @@ export const postTagsRelations = relations(postTags, ({ one }) => ({
 ```
 
 **Junction table rules for M2M auto-detection:**
-- Exactly two foreign key columns
-- Composite `primaryKey` on both FK columns
+- Exactly two foreign keys (`.references()`) to registered resources — the junction itself need not be registered
+- Composite `primaryKey` on both FK columns (no standalone `id`)
 - Any additional columns become `metadataColumns`
 
 ---
@@ -230,7 +230,9 @@ export const postsAuth: ResourceAuthConfig = {
 > ```
 > (Mirrors the plugin-context rule: plugins read `runtimeSetup(ctx) { ctx.runtimeConfig }`.) Likewise,
 > only `import type` or package-subpath imports are safe in these files — never extensionless relative
-> runtime imports.
+> runtime imports. To call an auto-imported util or Nitro's hooks from them, a Nitro plugin of the module
+> `provideService`s it and the file `useService`s it (`@websideproject/nuxt-auto-api/plugins`); `getNitroApp()` gives
+> the hooks. No `globalThis` seams.
 
 ---
 

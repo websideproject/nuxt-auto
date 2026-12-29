@@ -49,11 +49,13 @@ export {
 } from './utils/softDelete'
 export { cascadeSoftDelete } from './utils/softDeleteCascade'
 export { restoreSoftDeletedBatch, purgeSoftDeletedBatch } from './utils/softDeleteBatch'
+export { purgeExpiredTrash } from './utils/softDeleteRetention'
+export type { PurgeExpiredTrashResult } from './utils/softDeleteRetention'
 export type { BatchResult } from './utils/softDeleteBatch'
 export { recordRevisionIfPresent } from './utils/revisionRecord'
 
 // Database adapter
-export { initializeDatabase, getDatabaseAdapter, createAdapter } from './database'
+export { initializeDatabase, initializeDatabaseFromBinding, getDatabaseAdapter, createAdapter } from './database'
 
 // Custom endpoint helpers
 export { createEndpoint } from './utils/createEndpoint'

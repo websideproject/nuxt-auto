@@ -1,6 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { createApiTokenPlugin } from '../../../src/runtime/plugins/apiTokenPlugin'
+import { createApiTokenPlugin, narrowByScopes, scopeCovers } from '../../../src/runtime/plugins/apiTokenPlugin'
+import { checkPermission } from '../../../src/runtime/server/utils/permissions'
 import { protectedFieldsFor } from '../../../src/runtime/server/utils/protectedFields'
 import { schemasFor } from '../../../src/runtime/server/validation/schemaGenerator'
 
@@ -90,5 +91,218 @@ describe('api token requests get through validation', () => {
     const data = await hooks.apiKeys.beforeUpdate(1, {}, request)
     expect(typeof data.key).toBe('string')
     expect(request._rawToken).toMatch(/^[0-9a-f]+$/)
+  })
+})
+
+describe('api token bearer auth', () => {
+  const apiKeys = sqliteTable('api_keys', {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    key: text('key').notNull(),
+    userId: text('user_id').notNull(),
+    organizationId: text('organization_id'),
+  })
+  const authUsers = sqliteTable('auth_users', { id: text('id').primaryKey(), email: text('email'), role: text('role') })
+  const tokenRow = { id: 1, key: 'hash', userId: 'alice', organizationId: 'org-a' }
+  const userRow = { id: 'alice', email: 'alice@example.test', role: 'user,superadmin' }
+
+  async function authenticate(options: Parameters<typeof createApiTokenPlugin>[0], fullSchema: Record<string, any>, token: Record<string, any> = tokenRow, times = 1) {
+    let extender: any
+    await createApiTokenPlugin(options).runtimeSetup!({
+      addHook: () => {},
+      addMiddleware: () => {},
+      addServerHandler: () => {},
+      extendContext: (fn: any) => { extender = fn },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    } as any)
+    // Each table answers with its one row — what a hash match / id match returns.
+    const rows = new Map<any, any>([[apiKeys, token], [authUsers, userRow]])
+    const db = { _: { fullSchema }, select: () => ({ from: (t: any) => ({ where: async () => [rows.get(t)] }) }) }
+    let context: any
+    for (let i = 0; i < times; i++) {
+      context = { event: { node: { req: { headers: { authorization: 'Bearer sk_raw' } } } }, schema: { apiKeys }, db } as any
+      await extender(context)
+    }
+    return context
+  }
+
+  it('finds the token owner in the Drizzle schema when the user table is not a resource', async () => {
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' }, orgField: 'organizationId' } },
+      auth: { tokenPrefix: 'sk_' },
+      cache: { enabled: false },
+    }, { auth_users: authUsers })
+    expect(context.authMethod).toBe('api-token')
+    expect(context.user).toMatchObject({ id: 'alice', email: 'alice@example.test' })
+    expect(context.tenant).toMatchObject({ id: 'org-a', field: 'organizationId' })
+  })
+
+  it('mapUser receives the token row, so a pinned organization can reach the user', async () => {
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' }, orgField: 'organizationId' } },
+      auth: { tokenPrefix: 'sk_' },
+      cache: { enabled: false },
+      mapUser: (u, t) => ({ id: u.id, email: u.email, roles: u.role.split(','), permissions: [], organizationId: t.organizationId }) as any,
+    }, { auth_users: authUsers })
+    expect(context.user).toMatchObject({ roles: ['user', 'superadmin'], organizationId: 'org-a' })
+  })
+
+  it('getPermissions may be async and receives the user row, the token row and the context (user and tenant set)', async () => {
+    const seen: any[] = []
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' }, orgField: 'organizationId' } },
+      auth: { tokenPrefix: 'sk_' },
+      cache: { enabled: false },
+      getPermissions: async (u, t, ctx) => {
+        seen.push([u.id, t.id, ctx.user?.id, ctx.tenant?.id])
+        return ['posts:read', 'posts:write']
+      },
+    }, { auth_users: authUsers })
+    expect(seen).toEqual([['alice', 1, 'alice', 'org-a']])
+    expect(context.permissions).toEqual(['posts:read', 'posts:write'])
+  })
+
+  it('narrows the person\'s permissions by the token\'s scopes', async () => {
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' }, scopeField: 'scopes' } },
+      auth: { tokenPrefix: 'sk_' },
+      cache: { enabled: false },
+      getPermissions: () => ['posts:read', 'posts:write', 'posts:publish', 'admin'],
+    }, { auth_users: authUsers }, { ...tokenRow, scopes: '["posts:read","posts:publish","comments:write"]' })
+    expect(context.permissions).toEqual(['posts:read', 'posts:publish'])
+  })
+
+  it('asks getPermissions again on a cached token, so a changed role counts on the next request', async () => {
+    let calls = 0
+    // The role is taken away after the first request; the second one hits the token cache.
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' } } },
+      auth: { tokenPrefix: 'sk_' },
+      getPermissions: () => (calls++ === 0 ? ['posts:write'] : []),
+    }, { auth_users: authUsers }, tokenRow, 2)
+    expect(calls).toBe(2)
+    expect(context.permissions).toEqual([])
+  })
+
+  it('a user table that exists nowhere refuses the token and says why', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const context = await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'user' } } },
+      auth: { tokenPrefix: 'sk_' },
+      cache: { enabled: false },
+    }, { auth_users: authUsers })
+    expect(context.user).toBeUndefined()
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('User table "user"'))
+    error.mockRestore()
+  })
+})
+
+describe('api token hint', () => {
+  const opts = { resources: { apiKeys: { hintField: 'keyHint' } }, auth: { tokenPrefix: 'sk_' } }
+
+  it('a new token stores a hint of the issued token — its prefix and last 4 characters — and reveals the token once', async () => {
+    const { apiKeys } = await hooksFor(opts)
+    const request = { ...caller } as any
+    const data = await apiKeys.beforeCreate({ name: 'ci' }, request)
+    const raw = request._rawToken
+    expect(raw).toMatch(/^sk_[0-9a-f]+$/)
+    expect(data.keyHint).toBe(`sk_...${raw.slice(-4)}`)
+    expect(data.key).not.toContain(raw.slice(-4))
+
+    const created = await apiKeys.afterCreate({ id: 1, ...data }, request)
+    expect(created.key).toBe(raw)
+  })
+
+  it('reads show the hint in the secret column, never characters of the stored hash', async () => {
+    const { apiKeys } = await hooksFor(opts)
+    const row = { id: 1, name: 'ci', key: 'f'.repeat(64), keyHint: 'sk_...a1b2' }
+    expect(await apiKeys.afterGet(row, caller)).toMatchObject({ key: 'sk_...a1b2', keyHint: 'sk_...a1b2' })
+    expect((await apiKeys.afterList([row], caller))[0].key).toBe('sk_...a1b2')
+  })
+
+  it('without a hint column, reads show only the prefix', async () => {
+    const { apiKeys } = await hooksFor({ resources: { apiKeys: {} }, auth: { tokenPrefix: 'sk_' } })
+    expect((await apiKeys.afterGet({ id: 1, key: 'abcdef0123456789' }, caller)).key).toBe('sk_...')
+  })
+
+  it('rotation writes a new hint; a plain update cannot set one', async () => {
+    const { apiKeys } = await hooksFor(opts)
+    const request = { ...caller, _rotateToken: true } as any
+    const rotated = await apiKeys.beforeUpdate(1, {}, request)
+    expect(rotated.keyHint).toBe(`sk_...${request._rawToken.slice(-4)}`)
+
+    expect(await apiKeys.beforeUpdate(1, { name: 'x', keyHint: 'sk_...fake' }, caller)).toEqual({ name: 'x' })
+  })
+})
+
+describe('token scopes', () => {
+  it('a scope covers itself, its resource wildcard, its capability wildcard and *', () => {
+    expect(scopeCovers('posts:read', 'posts:read')).toBe(true)
+    expect(scopeCovers('posts:*', 'posts:publish')).toBe(true)
+    expect(scopeCovers('*:read', 'posts:read')).toBe(true)
+    expect(scopeCovers('*', 'admin')).toBe(true)
+    expect(scopeCovers('posts:read', 'posts:write')).toBe(false)
+    expect(scopeCovers('posts:*', 'admin')).toBe(false)
+  })
+
+  it('narrowing keeps only what the scopes cover, and never adds what the person lacks', () => {
+    expect(narrowByScopes(['posts:read', 'posts:write'], null)).toEqual(['posts:read', 'posts:write'])
+    expect(narrowByScopes(['posts:read', 'posts:write'], ['*'])).toEqual(['posts:read', 'posts:write'])
+    expect(narrowByScopes(['posts:read', 'posts:write'], ['*:read', 'tags:write'])).toEqual(['posts:read'])
+    expect(narrowByScopes(['posts:read'], [])).toEqual([])
+  })
+
+  it('a person holding * gets the token\'s scopes, wildcard scopes too, not *', () => {
+    expect(narrowByScopes(['*'], ['posts:read', 'tags:*'])).toEqual(['posts:read', 'tags:*'])
+    // A read-only token of a super-admin reads everything and writes nothing (it held nothing before).
+    expect(narrowByScopes(['*'], ['*:read'])).toEqual(['*:read'])
+  })
+
+  it('…and that token reads every resource and changes none', async () => {
+    const ctx = { user: { id: 1 }, permissions: narrowByScopes(['*'], ['*:read']) } as any
+    expect(await checkPermission('read', { permissions: { read: 'posts:read' } } as any, ctx)).toBe(true)
+    expect(await checkPermission('update', { permissions: { update: 'posts:update' } } as any, ctx)).toBe(false)
+  })
+
+  it('the scope check accepts a scope for an endpoint\'s named gate', async () => {
+    const middleware: any[] = []
+    await createApiTokenPlugin({ resources: { apiKeys: {} } }).runtimeSetup!({
+      addHook: () => {},
+      addMiddleware: (m: any) => middleware.push(m),
+      addServerHandler: () => {},
+      extendContext: () => {},
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    } as any)
+    const check = middleware.find(m => m.name === 'api-token-scope-check')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const ctx = (endpointName?: string) => ({ _tokenScopes: ['releases:cut'], resource: 'releases', operation: 'update', endpointName }) as any
+    expect(() => check.handler(ctx('cut'))).not.toThrow()
+    expect(() => check.handler(ctx())).toThrow(/does not allow releases:update/)
+    expect(() => check.handler(ctx('publish'))).toThrow()
+    log.mockRestore()
+  })
+
+  it('the scope check asks an endpoint\'s declared scope instead of its operation', async () => {
+    const middleware: any[] = []
+    await createApiTokenPlugin({ resources: { apiKeys: {} } }).runtimeSetup!({
+      addHook: () => {},
+      addMiddleware: (m: any) => middleware.push(m),
+      addServerHandler: () => {},
+      extendContext: () => {},
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    } as any)
+    const check = middleware.find(m => m.name === 'api-token-scope-check')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    // A POST that only reads: `operation: 'create', scope: 'read'`.
+    const ctx = (scopes: string[], endpointScope?: string) => ({ _tokenScopes: scopes, resource: 'reports', operation: 'create', endpointScope }) as any
+    expect(() => check.handler(ctx(['*:read'], 'read'))).not.toThrow()
+    expect(() => check.handler(ctx(['reports:read'], 'read'))).not.toThrow()
+    expect(() => check.handler(ctx(['*:read']))).toThrow(/does not allow reports:create/)
+    // The declared scope replaces the operation's: a create scope no longer opens it.
+    expect(() => check.handler(ctx(['reports:create'], 'read'))).toThrow(/does not allow reports:read/)
+    // A scope with a colon is the whole permission, not a capability of the resource.
+    expect(() => check.handler(ctx(['workspace:settings'], 'workspace:settings'))).not.toThrow()
+    expect(() => check.handler(ctx(['workspace:*'], 'workspace:settings'))).not.toThrow()
+    expect(() => check.handler(ctx(['reports:*'], 'workspace:settings'))).toThrow(/does not allow workspace:settings/)
+    log.mockRestore()
   })
 })

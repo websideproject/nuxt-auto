@@ -4,6 +4,7 @@ import { resolveObjectPermission } from '../middleware/resolveObjectPermission'
 import { getAuthConfig } from './authConfig'
 import { coerceId, primaryKeyColumn } from './table'
 import { getSoftDeleteColumn } from './softDelete'
+import { holdsPermission } from './permissionPatterns'
 import type {
   ResourceAuthConfig,
   HandlerContext,
@@ -40,6 +41,19 @@ export function resolvePermission(auth: ResourceAuthConfig | undefined, operatio
 }
 
 /**
+ * The rule `createEndpoint({ scope })` is authorized by. A scope with a colon names the whole permission
+ * (`workspace:settings`). Otherwise it's a capability of the resource: the rule its `permissions` declare for that word
+ * (`read`, `create`, `update`, `delete`, or its own, like `publish`). An undeclared CRUD word is `undefined`, a denial,
+ * as on the generated routes; any other undeclared word asks for the string `<resource>:<word>`.
+ */
+export function scopeRule(scope: string, auth: ResourceAuthConfig | undefined, resource?: string): PermissionValue | undefined {
+  if (scope.includes(':')) return scope
+  const declared = resolvePermission(auth, scope as PermissionOperation)
+  if (declared !== undefined) return declared
+  return ['read', 'create', 'update', 'delete'].includes(scope) ? undefined : `${resource}:${scope}`
+}
+
+/**
  * Evaluate one permission value. **Deny by default:** a value that was never declared is `false`.
  *
  *  - `true` / `false`  → allow / deny everyone (`false` is absolute — not even `*` passes it)
@@ -48,8 +62,10 @@ export function resolvePermission(auth: ResourceAuthConfig | undefined, operatio
  *  - `{ ... }`          → a registered permission evaluator decides (fails closed when none does)
  *
  * A caller holding the `*` permission (a super-admin) passes every value except an explicit `false` —
- * including operations a resource never declared. Field-level gates pass `{ wildcard: false }`: a field
- * declared `read: () => false` is hidden from everyone.
+ * including operations a resource never declared. A held pattern — `posts:*` (everything on a resource) or
+ * `*:read` (one capability everywhere) — covers the strings it matches. Field-level gates pass
+ * `{ wildcard: false }`: neither `*` nor a held pattern applies there, so a field declared
+ * `read: () => false` is hidden from everyone.
  */
 export async function evaluatePermission(
   permission: PermissionValue | undefined | null,
@@ -64,8 +80,9 @@ export async function evaluatePermission(
   if (permission === undefined || permission === null) return false
 
   if (typeof permission === 'function') return !!(await permission(context))
-  if (typeof permission === 'string') return held.includes(permission)
-  if (Array.isArray(permission)) return permission.some(p => held.includes(p))
+  const holds = (p: string) => opts.wildcard === false ? held.includes(p) : holdsPermission(held, p)
+  if (typeof permission === 'string') return holds(permission)
+  if (Array.isArray(permission)) return permission.some(p => holds(p))
   if (typeof permission === 'object') return await resolveObjectPermission(permission as Record<string, any>, context)
   return false
 }

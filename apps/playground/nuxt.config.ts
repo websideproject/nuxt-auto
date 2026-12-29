@@ -10,6 +10,7 @@ export default defineNuxtConfig({
     './modules/base', // Registers users, posts, comments
     './modules/blog', // Registers articles, categories, tags
     './modules/api-tokens', // Registers apiKeys for token auth demo
+    './modules/recipes', // Registers notes (schema presets, soft delete) for the recipes demo
     '@websideproject/nuxt-auto-admin' // Auto-generate admin UI
   ],
 
@@ -41,9 +42,21 @@ export default defineNuxtConfig({
 
   autoAdmin: {
     prefix: '/admin',
+    // Dashboard widgets: numbers, bars and the latest records, read through the API with the caller's permissions
+    dashboard: {
+      widgets: [
+        { type: 'stat', resource: 'articles', label: 'Articles' },
+        { type: 'stat', resource: 'articles', label: 'Published', filter: { published: true } },
+        { type: 'stat', resource: 'posts', label: 'Posts' },
+        { type: 'stat', resource: 'comments', label: 'Comments' },
+        { type: 'chart', resource: 'posts', label: 'Posts per author', groupBy: 'userId' },
+        { type: 'activity', resource: 'articles', label: 'Latest articles' }
+      ]
+    },
     branding: {
       title: 'Auto Admin Demo',
-      logo: '/logo-auto-admin.svg'
+      logo: '/logo-auto-admin.svg',
+      favicon: '/logo-auto-admin.svg'
     },
     permissions: {
       // 'disable' = show buttons/sidebar items but disable them (default)
@@ -71,6 +84,8 @@ export default defineNuxtConfig({
       },
       posts: {
         displayName: 'Posts',
+        // `author.name` is a relation: the list includes `author` and shows its name
+        listFields: ['id', 'title', 'author.name', 'published', 'createdAt'],
         icon: 'i-heroicons-document-text',
         group: 'Base Resources',
         order: 2
@@ -87,7 +102,7 @@ export default defineNuxtConfig({
         group: 'Blog',
         order: 1
         // M2M fields (categories, tags) are automatically detected and injected! 🎉
-        // Junction tables (articleCategories, articleTags) are automatically hidden! 🎉
+        // The junction tables (articleCategories, articleTags) are not resources, so they are not in the sidebar.
         // No manual configuration needed!
 
         // Optional: Override regular field widgets if desired
@@ -146,10 +161,16 @@ export default defineNuxtConfig({
         icon: 'i-heroicons-key',
         group: 'Auth',
         order: 1
+      },
+      notes: {
+        displayName: 'Notes',
+        icon: 'i-heroicons-pencil-square',
+        group: 'Recipes',
+        order: 1
       }
 
-      // ✅ Junction tables (articleCategories, articleTags) are automatically detected and hidden!
-      // No manual configuration needed! 🎉
+      // ✅ Junction tables (articleCategories, articleTags) are found through their foreign keys without being
+      // registered, so they never show up here. A junction you DO register is detected and hidden.
 
       // ⚠️ MANUAL JUNCTION TABLE CONFIGURATION (only needed for overrides) ⚠️
       // Uncomment these ONLY if you need to override auto-detection:
@@ -206,6 +227,8 @@ export default defineNuxtConfig({
     // Plugins: file exports an array of AutoApiPlugin instances
     // Full closure and import support (no serialization limitations)
     plugins: '~/server/autoapi-plugins',
+    // Purge trash past each resource's softDelete.retentionDays every night (Nitro scheduled task)
+    trashPurge: { schedule: '0 3 * * *' },
     pagination: {
       default: 'offset',
       defaultLimit: 20,
@@ -214,14 +237,9 @@ export default defineNuxtConfig({
     // ================================================================================
     // M2M (Many-to-Many) Configuration
     // ================================================================================
-    // ⚠️ IMPORTANT: Explicit configuration is STRONGLY RECOMMENDED for production!
-    // Auto-detection is experimental and fragile - it may not work with:
-    //   - Non-standard naming conventions
-    //   - Third-party database schemas
-    //   - Irregular plurals (person/people, child/children)
-    //   - Complex junction tables with business logic
-    //
-    // See docs: packages/nuxt-auto-api/docs/13.m2m-relationships.md
+    // Junctions are detected from their foreign keys (`.references()`); tables without foreign keys fall back to
+    // naming patterns. Configure a relation explicitly (junctionTable / leftKey / rightKey) when neither works,
+    // or set autoDetect: false to allow only the relations listed below.
     // ================================================================================
 
     m2m: {
@@ -229,9 +247,9 @@ export default defineNuxtConfig({
       // AUTO-DETECTION ENABLED
       // ─────────────────────────────────────────────────────────────────────────────
       // Auto-detects junction tables based on schema structure:
-      // - Tables with exactly 2 FK columns (articleId, categoryId)
       // - No standalone 'id' column (composite primary key)
-      // - Naming pattern matches resource pairs (articleCategories, articleTags)
+      // - Exactly 2 foreign keys, to two resources (article_categories → articles, categories)
+      // - The junction itself does not have to be a registered resource
 
       autoDetect: true,
 
