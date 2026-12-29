@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getMethod } from 'h3'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import { bulkCreateHandler, bulkUpdateHandler, bulkDeleteHandler } from './bulk'
 import { runResourcePipeline } from './pipeline'
 

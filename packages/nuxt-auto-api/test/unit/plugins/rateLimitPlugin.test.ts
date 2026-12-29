@@ -103,6 +103,21 @@ describe('createRateLimitPlugin', () => {
       )
     })
 
+    it('reads the address from and writes the headers to an h3 v2 event', async () => {
+      const plugin = createRateLimitPlugin({ max: 1, windowMs: 10000 })
+      await plugin.runtimeSetup!(mockRuntimeContext as any)
+      const event = (ip: string) => ({ req: { ip, headers: new Headers() }, res: { headers: new Headers() } })
+
+      const first = event('9.9.9.9')
+      await registeredMiddleware.handler({ event: first } as any)
+      expect(first.res.headers.get('X-RateLimit-Remaining')).toBe('0')
+      const again = event('9.9.9.9')
+      await expect(registeredMiddleware.handler({ event: again } as any)).rejects.toThrow()
+      expect(again.res.headers.get('Retry-After')).toBeTruthy()
+      // Another address has its own counter
+      await registeredMiddleware.handler({ event: event('8.8.8.8') } as any)
+    })
+
     it('should skip when skip function returns true', async () => {
       const plugin = createRateLimitPlugin({
         max: 1,

@@ -1,7 +1,7 @@
 import { createError, defineEventHandler } from 'h3'
 import { aggregateHandler } from './aggregate'
 import { runResourcePipeline } from './pipeline'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useRuntimeConfig } from '#nuxt-auto-api-nitro'
 
 /** GET /api/{resource}/aggregate — gated by `permissions.aggregate` → `read`. */
 export default defineEventHandler(async (event) => {

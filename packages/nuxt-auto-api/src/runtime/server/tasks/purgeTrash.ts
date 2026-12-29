@@ -1,4 +1,4 @@
-import { defineTask, useRuntimeConfig } from 'nitropack/runtime'
+import { defineTask, useRuntimeConfig } from '#nuxt-auto-api-nitro'
 import { purgeExpiredTrash } from '../utils/softDeleteRetention'
 
 /**
