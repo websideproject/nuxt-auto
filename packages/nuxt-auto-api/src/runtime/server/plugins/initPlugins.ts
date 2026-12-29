@@ -11,12 +11,12 @@ import {
 import type { AutoApiPlugin, PluginRuntimeContext } from '../../types/plugin'
 import { createAuditStampPlugin } from '../../plugins/auditStampPlugin'
 
-// Verbose startup tracing is opt-in (set NUXT_AUTO_API_DEBUG=1). By default only genuine
+// Verbose tracing (plugins' `ctx.logger.info` / `.debug` too) is opt-in: set NUXT_AUTO_API_DEBUG=1. By default only genuine
 // errors are logged — a build-only plugin (buildSetup, no runtimeSetup) being skipped at runtime
 // is normal, not a warning worth printing on every boot.
 const DEBUG = !!process.env.NUXT_AUTO_API_DEBUG
 function debug(...args: any[]) {
-  if (DEBUG) console.log('[nuxt-auto-api:initPlugins]', ...args)
+  if (DEBUG) console.debug('[nuxt-auto-api:initPlugins]', ...args)
 }
 
 /**

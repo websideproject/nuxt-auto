@@ -105,14 +105,14 @@ describe('api token bearer auth', () => {
   const tokenRow = { id: 1, key: 'hash', userId: 'alice', organizationId: 'org-a' }
   const userRow = { id: 'alice', email: 'alice@example.test', role: 'user,superadmin' }
 
-  async function authenticate(options: Parameters<typeof createApiTokenPlugin>[0], fullSchema: Record<string, any>, token: Record<string, any> = tokenRow, times = 1) {
+  async function authenticate(options: Parameters<typeof createApiTokenPlugin>[0], fullSchema: Record<string, any>, token: Record<string, any> = tokenRow, times = 1, debug: (...args: any[]) => void = () => {}) {
     let extender: any
     await createApiTokenPlugin(options).runtimeSetup!({
       addHook: () => {},
       addMiddleware: () => {},
       addServerHandler: () => {},
       extendContext: (fn: any) => { extender = fn },
-      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      logger: { info() {}, warn() {}, error() {}, debug },
     } as any)
     // Each table answers with its one row — what a hash match / id match returns.
     const rows = new Map<any, any>([[apiKeys, token], [authUsers, userRow]])
@@ -134,6 +134,21 @@ describe('api token bearer auth', () => {
     expect(context.authMethod).toBe('api-token')
     expect(context.user).toMatchObject({ id: 'alice', email: 'alice@example.test' })
     expect(context.tenant).toMatchObject({ id: 'org-a', field: 'organizationId' })
+  })
+
+  it('traces only through the debug logger, and never with an email or any part of the token', async () => {
+    const consoles = (['log', 'info', 'debug'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}))
+    const lines: string[] = []
+    // Twice: the second request answers from the cache.
+    await authenticate({
+      resources: { apiKeys: { userRelation: { resource: 'auth_users' } } },
+      auth: { tokenPrefix: 'sk_' },
+    }, { auth_users: authUsers }, tokenRow, 2, (...args) => lines.push(args.map(String).join(' ')))
+    const printed = consoles.flatMap(spy => spy.mock.calls)
+    consoles.forEach(spy => spy.mockRestore())
+    expect(printed).toEqual([])
+    expect(lines.join('\n')).toMatch(/Authenticated: user=alice[\s\S]*Cache hit/)
+    expect(lines.join('\n')).not.toMatch(/alice@example\.test|sk_/)
   })
 
   it('mapUser receives the token row, so a pinned organization can reach the user', async () => {
@@ -273,12 +288,10 @@ describe('token scopes', () => {
       logger: { info() {}, warn() {}, error() {}, debug() {} },
     } as any)
     const check = middleware.find(m => m.name === 'api-token-scope-check')
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const ctx = (endpointName?: string) => ({ _tokenScopes: ['releases:cut'], resource: 'releases', operation: 'update', endpointName }) as any
     expect(() => check.handler(ctx('cut'))).not.toThrow()
     expect(() => check.handler(ctx())).toThrow(/does not allow releases:update/)
     expect(() => check.handler(ctx('publish'))).toThrow()
-    log.mockRestore()
   })
 
   it('the scope check asks an endpoint\'s declared scope instead of its operation', async () => {
@@ -291,7 +304,6 @@ describe('token scopes', () => {
       logger: { info() {}, warn() {}, error() {}, debug() {} },
     } as any)
     const check = middleware.find(m => m.name === 'api-token-scope-check')
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     // A POST that only reads: `operation: 'create', scope: 'read'`.
     const ctx = (scopes: string[], endpointScope?: string) => ({ _tokenScopes: scopes, resource: 'reports', operation: 'create', endpointScope }) as any
     expect(() => check.handler(ctx(['*:read'], 'read'))).not.toThrow()
@@ -303,6 +315,5 @@ describe('token scopes', () => {
     expect(() => check.handler(ctx(['workspace:settings'], 'workspace:settings'))).not.toThrow()
     expect(() => check.handler(ctx(['workspace:*'], 'workspace:settings'))).not.toThrow()
     expect(() => check.handler(ctx(['reports:*'], 'workspace:settings'))).toThrow(/does not allow workspace:settings/)
-    log.mockRestore()
   })
 })

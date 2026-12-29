@@ -8,6 +8,5 @@ export default () => {
   // Initialize global hook registry if not already present
   if (!(globalThis as any).__autoApiHooks) {
     (globalThis as any).__autoApiHooks = {}
-    console.log('[autoApi] Initialized global hook registry')
   }
 }
