@@ -1,11 +1,11 @@
-import * as kit from '@nuxt/kit'
-import type { Nuxt } from '@nuxt/schema'
 import { defineNuxtModule, createResolver, addServerHandler, addServerImportsDir, addServerImports, addTemplate, addTypeTemplate, addPlugin, addImportsDir, useLogger, resolvePath } from '@nuxt/kit'
 import { existsSync } from 'node:fs'
 import { PUBLIC_SERVER_UTILS } from './runtime/server/publicServerUtils'
 import type { AutoApiOptions, ResourceRegistration, AutoApiPlugin } from './runtime/types'
 import type { PluginBuildContext } from './runtime/types/plugin'
 import { inlinePluginSource, secretLikeOptions } from './utils/inlinePlugins'
+import * as kit from '@nuxt/kit'
+import type { Nuxt } from '@nuxt/schema'
 
 export type ModuleOptions = Partial<AutoApiOptions>
 
