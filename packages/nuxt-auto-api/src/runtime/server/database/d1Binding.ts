@@ -21,6 +21,8 @@ export function initializeDatabaseFromBinding(binding = 'DB', options: { schema?
   // A plain plugin function (what defineNitroPlugin returns), so the database module never imports Nitro's runtime:
   // `@websideproject/nuxt-auto-api/rules` reaches it and must load in plain Node.
   return (nitroApp) => {
+    // Pages prerendered at build time have no bindings, and most need no database.
+    if (import.meta.prerender) return
     let current: unknown
     let adapter: ReturnType<typeof initializeDatabase> | undefined
     const bind = (d1: any) => {
