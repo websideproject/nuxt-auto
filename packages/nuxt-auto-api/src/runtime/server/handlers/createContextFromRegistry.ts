@@ -26,12 +26,17 @@ export function resourceFromPath(event: H3Event, prefix: string): string | undef
   return segment ? decodeURIComponent(segment) : undefined
 }
 
+/** Names that reach an object's prototype. Never a column, so never valid in a filter. */
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /**
  * `?filter[status]=open&filter[views][$gt]=10` → `{ status: 'open', views: { $gt: '10' } }`.
  * A JSON `?filter=` wins when both are present.
  */
 export function normalizeQuery(query: Record<string, any>): Record<string, any> {
   const out: Record<string, any> = {}
+  // No prototype: a key from the URL only ever names an own property of this object.
+  const emptyNode = (): Record<string, any> => Object.create(null)
   let bracketFilter: Record<string, any> | undefined
   for (const [key, value] of Object.entries(query)) {
     const m = /^filter((?:\[[^\]]*\])+)$/.exec(key)
@@ -40,9 +45,15 @@ export function normalizeQuery(query: Record<string, any>): Record<string, any> 
       continue
     }
     const path = [...m[1]!.matchAll(/\[([^\]]*)\]/g)].map(x => x[1]!)
-    bracketFilter ??= {}
+    if (path.some(segment => RESERVED_KEYS.has(segment))) throw createError({ statusCode: 400, message: 'Invalid filter' })
+    bracketFilter ??= emptyNode()
     let node = bracketFilter
-    for (let i = 0; i < path.length - 1; i++) node = (node[path[i]!] ??= {})
+    for (let i = 0; i < path.length - 1; i++) {
+      const next = (node[path[i]!] ??= emptyNode())
+      // `?filter[a]=1&filter[a][$gt]=2`: `a` is already a plain value.
+      if (typeof next !== 'object') throw createError({ statusCode: 400, message: 'Invalid filter' })
+      node = next
+    }
     node[path[path.length - 1]!] = value
   }
   if (bracketFilter && out.filter === undefined) out.filter = bracketFilter
