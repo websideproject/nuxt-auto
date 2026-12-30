@@ -71,7 +71,7 @@ export function rowScope(
 export function assertAggregatable(context: HandlerContext): void {
   const auth = getAuthConfig(context, context.resource)
   if (!(context.objectLevelCheck ?? auth?.objectLevel) || context.listFilter || auth?.listFilter) return
-  throw createError({ statusCode: 403, message: `Aggregates on '${context.resource}' need a listFilter: its objectLevel rule can't run in SQL` })
+  throw createError({ statusCode: 403, message: `Aggregates on '${context.resource}' need a listFilter: its objectLevel rule can't run in SQL. Every row readable? listFilter: () => undefined` })
 }
 
 /** Run a resource's `objectLevel` check (if any) against one row. */

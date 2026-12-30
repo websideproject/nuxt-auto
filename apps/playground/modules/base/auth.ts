@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm'
 import type { ResourceAuthConfig } from '../../../packages/nuxt-auto-api/src/runtime/types'
 
 /**
@@ -21,6 +22,8 @@ export const usersAuth: ResourceAuthConfig = {
     // Only admins can delete users
     delete: 'admin'
   },
+  // The same rule in SQL, for lists and aggregates
+  listFilter: (table, context) => context.permissions.includes('admin') ? undefined : eq(table.id, Number(context.user?.id ?? 0)),
   // Object-level check: users can only see/edit themselves unless they're admin
   objectLevel: async (object, context) => {
     if (context.permissions.includes('admin')) return true
@@ -61,6 +64,8 @@ export const postsAuth: ResourceAuthConfig = {
     // An action of its own: createEndpoint({ scope: 'publish' }) — /api/recipes/posts/:id/publish
     publish: ['editor', 'admin']
   },
+  // Every post is readable, so lists and aggregates cover them all (objectLevel below limits writes)
+  listFilter: () => undefined,
   // Object-level: users can only edit their own posts unless they're admin
   objectLevel: async (object, context) => {
     // What's being done: a custom endpoint's scope, else the generated route's operation
