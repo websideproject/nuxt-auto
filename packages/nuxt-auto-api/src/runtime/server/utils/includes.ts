@@ -199,9 +199,10 @@ async function allowedColumns(context: HandlerContext, node: Pick<IncludeNode, '
   return new Set(Object.keys(getColumns(node.table)).filter(k => !hidden.has(k)))
 }
 
-/** Columns a row must carry to be authorized after the fetch. */
-function authColumns(context: HandlerContext, table: any): string[] {
+/** Columns a row must carry to be authorized after the fetch. An `objectLevel` rule may read any of them. */
+function authColumns(context: HandlerContext, table: any, resource?: string): string[] {
   const columns = getColumns(table)
+  if (resource && getAuthConfig(context, resource)?.objectLevel) return Object.keys(columns)
   const keys = [primaryKeyName(table)]
   const softCol = getSoftDeleteColumn(table)
   if (softCol) keys.push(softCol)
@@ -294,7 +295,7 @@ export async function planIncludes(
     for (const node of list) {
       const cfgNode: Record<string, any> = {}
       if (node.spec.fields) {
-        const required = authColumns(context, node.table)
+        const required = authColumns(context, node.table, node.resource)
         node.extraColumns = required.filter(k => !node.spec.fields!.includes(k))
         cfgNode.columns = Object.fromEntries([...node.spec.fields, ...node.extraColumns].map(k => [k, true]))
       }

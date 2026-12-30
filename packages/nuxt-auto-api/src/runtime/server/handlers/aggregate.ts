@@ -4,7 +4,7 @@ import type { HandlerContext, AggregationResponse } from '../../types'
 import { parseAggregateParam, parseGroupBy, executeComplexAggregation, validateAggregation } from '../utils/buildAggregation'
 import { buildWhereClause, parseFilterParam } from '../utils/buildWhereClause'
 import { assertQueryField, readableColumns } from '../utils/queryFields'
-import { rowScope } from '../utils/rowAccess'
+import { assertAggregatable, rowScope } from '../utils/rowAccess'
 import { serializeResponse } from '../utils/serializeResponse'
 import { softDeleteModeFor } from './list'
 
@@ -21,6 +21,7 @@ export async function aggregateHandler(context: HandlerContext): Promise<Aggrega
   const table = schema[resource]
   if (!table) throw createError({ statusCode: 404, message: `Resource "${resource}" not found` })
   if (!q.aggregate) throw createError({ statusCode: 400, message: 'aggregate parameter is required' })
+  assertAggregatable(context)
 
   const readable = await readableColumns(context, resource, table)
   const aggregates = parseAggregateParam(String(q.aggregate))
