@@ -8,7 +8,7 @@ Schema-driven REST APIs for Nuxt. Register a Drizzle table, declare who may do w
 create / update / delete, bulk, aggregations, many-to-many and permission endpoints — plus optional TanStack
 Query composables for the client.
 
-- **Secure by default** — every operation is denied until you declare who may perform it
+- **Secure by default** — every operation is denied until you declare who may perform it, and tables with an `organizationId` only ever show the caller's organization
 - **Row visibility everywhere** — tenant scoping, `listFilter`, soft delete and `objectLevel` apply to every
   route: list, get, update, delete, restore, bulk, aggregate, M2M and `?include=`
 - **Server-owned columns** — tenant, soft-delete and audit columns (and the primary key on update, or on create when the database generates it) can never be written by a request body

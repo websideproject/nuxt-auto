@@ -165,7 +165,10 @@ export async function createContextFromRegistry(
   // tenant is refused outright (rows would be filtered to none anyway).
   const tenancy = getTenancyConfig(context)
   context.tenant = resolveTenant(context, tenancy)
-  if (tenancy?.enabled && !context.tenant && isTenantScoped(resourceName, resourceConfig.schema, tenancy)) {
+  // By default (`enabled` unset) the row scope decides instead for a resource with its own `listFilter`, which may show
+  // rows to a caller without one, and for a custom endpoint, which may not read tenant rows at all.
+  const rowsDecide = tenancy?.enabled !== true && (!!context.effectiveAuth?.listFilter || !!opts.resource)
+  if (!rowsDecide && !context.tenant && isTenantScoped(resourceName, resourceConfig.schema, tenancy)) {
     throw createError({ statusCode: context.user ? 403 : 401, message: context.user ? 'An active tenant is required' : 'Authentication required' })
   }
 

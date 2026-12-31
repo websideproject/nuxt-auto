@@ -9,7 +9,7 @@ import { createMockContext } from '../helpers/mocks'
 import { registryFor } from '../helpers/context'
 
 // A real request context carries the registry (every resource open here — this file is about M2M mechanics).
-const m2mCtx = (overrides: any) => createMockContext({ registry: registryFor(baseSchema), runtimeConfig: { autoApi: {} }, ...overrides })
+const m2mCtx = (overrides: any) => createMockContext({ registry: registryFor(baseSchema), runtimeConfig: { autoApi: { multiTenancy: { enabled: false } } }, ...overrides })
 
 // Stub useRuntimeConfig for tests
 vi.stubGlobal('useRuntimeConfig', () => ({
@@ -240,7 +240,7 @@ describe('M2M Integration Workflow', () => {
         db,
         schema: resources,
         registry: registryFor(resources),
-        runtimeConfig: { autoApi: {} },
+        runtimeConfig: { autoApi: { multiTenancy: { enabled: false } } },
         resource: 'posts',
         operation: 'list',
         params: { id: testData.posts[0].id, relation: 'tags' },
@@ -253,7 +253,7 @@ describe('M2M Integration Workflow', () => {
       const ctx = (m2m: any) => m2mCtx({
         db,
         schema: baseSchema,
-        runtimeConfig: { autoApi: { m2m } },
+        runtimeConfig: { autoApi: { multiTenancy: { enabled: false }, m2m } },
         resource: 'posts',
         operation: 'list',
         params: { id: testData.posts[0].id, relation: 'tags' },

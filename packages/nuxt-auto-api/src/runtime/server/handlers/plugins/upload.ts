@@ -23,6 +23,33 @@ function matchesMime(type: string, patterns: string[]): boolean {
   return patterns.some(p => p === '*' || p === '*/*' || (p.endsWith('/*') ? type.startsWith(p.slice(0, -1)) : type === p))
 }
 
+/** Files a browser runs as a page or script when it opens them from the app's own address. */
+const ACTIVE: Record<string, string[]> = {
+  'text/html': ['html', 'htm', 'shtml'],
+  'application/xhtml+xml': ['xhtml', 'xht'],
+  'image/svg+xml': ['svg', 'svgz'],
+  'text/xml': ['xml', 'xsl', 'xslt'],
+  'text/javascript': ['js', 'mjs', 'cjs'],
+}
+
+/**
+ * The extension a file is stored with: its own, unless a browser would run it. The type and the name both come from the
+ * client, so `accept: ['image/*']` alone lets a page through as `photo.html`. Such a file is stored as `.bin`;
+ * list its exact type (`image/svg+xml`) in `accept` to keep the extension.
+ */
+export function storedExtension(filename: string, accept?: string[]): string {
+  const ext = /\.([a-z0-9]{1,10})$/i.exec(filename)?.[1]?.toLowerCase() ?? 'bin'
+  const active = Object.entries(ACTIVE).find(([, exts]) => exts.includes(ext))
+  return active && !accept?.includes(active[0]) ? 'bin' : ext
+}
+
+/** The type a blob store serves the file with: the client's, unless a browser would run it and `accept` doesn't list it. */
+export function storedType(declared: string | undefined, ext: string, accept?: string[]): string {
+  const type = declared?.split(';')[0]!.trim().toLowerCase()
+  if (!type || ext === 'bin') return 'application/octet-stream'
+  return /html|xml|script/.test(type) && !accept?.includes(type) ? 'application/octet-stream' : type
+}
+
 /**
  * NuxtHub's blob store (`hub:blob`, NuxtHub 0.10+), or undefined. `#nuxt-auto-api-blob` re-exports it only when the
  * plugin is configured with `storage: 'nuxthub-blob'` (see fileUploadPlugin), so apps without NuxtHub never import
@@ -77,7 +104,7 @@ export default defineEventHandler(async (event) => {
     if (upload.accept && !matchesMime(file.type || '', upload.accept)) {
       throw createError({ statusCode: 415, message: `File type not accepted. Allowed: ${upload.accept.join(', ')}` })
     }
-    const ext = /\.([a-z0-9]{1,10})$/i.exec(file.filename!)?.[1]?.toLowerCase() ?? 'bin'
+    const ext = storedExtension(file.filename!, upload.accept)
     const name = `${randomUUID()}.${ext}`
 
     if (cfg.storage === 'local') {
@@ -89,7 +116,7 @@ export default defineEventHandler(async (event) => {
     else {
       const store = await nuxtHubBlob()
       if (!store) throw createError({ statusCode: 500, message: 'Blob storage not available: install NuxtHub (0.10 or later) with blob enabled' })
-      const blob = await store.put(name, file.data, { prefix: storagePath, contentType: file.type })
+      const blob = await store.put(name, file.data, { prefix: storagePath, contentType: storedType(file.type, ext, upload.accept) })
       url = blob.pathname || blob.url || null
     }
   }

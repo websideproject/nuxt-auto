@@ -51,6 +51,7 @@ export function createMockContext(overrides: any = {}): HandlerContext {
     validated: {},
     resource: 'posts',
     operation: 'list',
+    runtimeConfig: { autoApi: { multiTenancy: { enabled: false } } }, // about other things than tenants, like makeContext
     ...overrides,
     event, // Use the merged event
   } as HandlerContext

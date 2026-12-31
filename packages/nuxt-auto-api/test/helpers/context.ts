@@ -82,7 +82,8 @@ export function makeContext(opts: {
     query: opts.query ?? {},
     validated: { query: opts.query ?? {}, body: opts.body },
     event: opts.event ?? { path: `/api/${opts.resource}`, method: 'GET', context: {} },
-    runtimeConfig: { autoApi: opts.autoApi ?? {} },
+    // The shared tables have a tenant column, and most tests are about something else: tenancy is off unless the test says.
+    runtimeConfig: { autoApi: { multiTenancy: { enabled: false }, ...opts.autoApi } },
     resource: opts.resource,
     operation: opts.operation ?? 'list',
     tenant: opts.tenant,

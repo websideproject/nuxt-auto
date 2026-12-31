@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { pluginFromFactory } from '../types/plugin'
 import { registerPluginRoutes } from './pluginRoutes'
+import { tenantStamp } from './tenantStamp'
+import type { HandlerContext } from '../types'
 import type { AutoApiPlugin } from '../types/plugin'
 
 export interface AuditLogPluginOptions {
@@ -71,8 +73,7 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
   }
 
   async function writeAuditLog(
-    db: any,
-    schema: any,
+    context: HandlerContext,
     entry: {
       resource: string
       operation: string
@@ -84,15 +85,18 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
       ip?: string
     },
   ) {
-    const table = schema[auditTable]
+    const { db } = context
+    const table = context.schema[auditTable]
     if (!table) {
       console.warn(`[autoApi:audit] Audit table "${auditTable}" not found in schema. Skipping audit log.`)
       return
     }
 
     const fields = fieldsFor(entry.resource)
-    const before = entry.before ? stripFields(entry.before, fields) : null
-    const after = entry.after ? stripFields(entry.after, fields) : null
+    // The log is a resource of its own: what the row's resource never returns (password hashes, tokens) stays out of it.
+    const { filterHiddenFields } = await import('../server/utils/filterHiddenFields')
+    const before = entry.before ? stripFields(filterHiddenFields(entry.before, context), fields) : null
+    const after = entry.after ? stripFields(filterHiddenFields(entry.after, context), fields) : null
 
     const values: Record<string, any> = {
       resource: entry.resource,
@@ -109,6 +113,7 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
     if ('authMethod' in table) {
       values.authMethod = entry.authMethod ?? null
     }
+    Object.assign(values, tenantStamp(context, table))
 
     try {
       await db.insert(table).values(values)
@@ -159,7 +164,7 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
             after: result,
             ip: context.requestMeta?.ip,
           }
-          const promise = writeAuditLog(context.db, context.schema, entry)
+          const promise = writeAuditLog(context, entry)
           if (!fireAndForget) return promise as any
         },
 
@@ -175,7 +180,7 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
             after: result,
             ip: context.requestMeta?.ip,
           }
-          const promise = writeAuditLog(context.db, context.schema, entry)
+          const promise = writeAuditLog(context, entry)
           if (!fireAndForget) return promise as any
         },
 
@@ -190,7 +195,7 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
             before: (context as any)._auditBefore,
             ip: context.requestMeta?.ip,
           }
-          const promise = writeAuditLog(context.db, context.schema, entry)
+          const promise = writeAuditLog(context, entry)
           if (!fireAndForget) return promise as any
         },
       })

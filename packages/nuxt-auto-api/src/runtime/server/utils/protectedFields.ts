@@ -46,7 +46,8 @@ export function protectedFieldsFor(
 
   const config = getTenancyConfig(context)
   const tenantKey = context.tenant?.field ?? tenantField(config)
-  const tenantScoped = config?.enabled ? isTenantScoped(resource, table, config) : !!context.tenant
+  const explicit = !!context.tenant && !context.tenant.implied && config?.enabled !== true
+  const tenantScoped = explicit || isTenantScoped(resource, table, config)
   if (tenantScoped && !context.tenant?.canAccessAllTenants) add(tenantKey)
 
   if (operation === 'update') {

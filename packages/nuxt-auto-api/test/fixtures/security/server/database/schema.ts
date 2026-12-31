@@ -39,6 +39,14 @@ export const docs = sqliteTable('docs', {
   published: integer('published', { mode: 'boolean' }).notNull().default(false),
 })
 
+// A tenant table whose filter opens everything to an "admin" (undefined), and one that forgets tenants altogether.
+export const invoices = sqliteTable('invoices', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  title: text('title').notNull(),
+  published: integer('published', { mode: 'boolean' }).notNull().default(true),
+  organizationId: text('organization_id'),
+})
+
 // API tokens (createApiTokenPlugin, registered from server/autoapi-plugins.ts)
 export const apiKeys = sqliteTable('api_keys', {
   id: integer('id').primaryKey({ autoIncrement: true }),

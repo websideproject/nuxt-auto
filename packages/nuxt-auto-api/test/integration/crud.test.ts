@@ -134,7 +134,7 @@ describe('CRUD Operations Integration', () => {
         resource: 'posts',
         operation: 'list',
         query: { limit },
-        runtimeConfig: { autoApi: { pagination: { defaultLimit: 20, maxLimit: 100 } } },
+        runtimeConfig: { autoApi: { multiTenancy: { enabled: false }, pagination: { defaultLimit: 20, maxLimit: 100 } } },
       }) as any)
 
       expect((await list(500)).meta).toMatchObject({ limit: 100, clamped: true })

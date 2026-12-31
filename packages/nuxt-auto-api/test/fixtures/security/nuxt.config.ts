@@ -14,7 +14,8 @@ export default defineNuxtConfig({
   autoApi: {
     prefix: '/api',
     database: { client: 'better-sqlite3' },
-    multiTenancy: { enabled: true, tenantIdField: 'organizationId', excludedResources: ['users'] },
+    // Tenancy itself is not configured: a table with the tenant column is scoped without being asked.
+    multiTenancy: { excludedResources: ['users'] },
     // Plugins that add routes — those routes must be as protected as the generated ones.
     plugins: [
       // A plugins file: the API token plugin, whose introspection route must exist although its build phase never runs.

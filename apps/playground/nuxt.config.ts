@@ -229,6 +229,8 @@ export default defineNuxtConfig({
     plugins: '~/server/autoapi-plugins',
     // Purge trash past each resource's softDelete.retentionDays every night (Nitro scheduled task)
     trashPurge: { schedule: '0 3 * * *' },
+    // Posts have an organizationId, but the demo's blog is public: everyone reads every organization's
+    multiTenancy: { excludedResources: ['posts'] },
     pagination: {
       default: 'offset',
       defaultLimit: 20,

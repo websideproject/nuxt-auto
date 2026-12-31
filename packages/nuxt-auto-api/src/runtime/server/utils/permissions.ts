@@ -1,10 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { createError } from 'h3'
 import { resolveObjectPermission } from '../middleware/resolveObjectPermission'
 import { getAuthConfig } from './authConfig'
 import { coerceId, primaryKeyColumn } from './table'
 import { getSoftDeleteColumn } from './softDelete'
-import { rowInTenant } from './tenant'
+import { listFilterOf, rowInTenant } from './tenant'
+import { rowScope } from './rowAccess'
 import { holdsPermission } from './permissionPatterns'
 import type {
   ResourceAuthConfig,
@@ -161,10 +162,19 @@ export async function getResourcePermissions(
   return result
 }
 
+/** Whether an existing row is one the caller may touch, in the trash or not. A `listFilter` is SQL, so it is asked in SQL. */
+async function inScope(context: HandlerContext, resource: string, table: any, record: any, id: string | number): Promise<boolean> {
+  if (!listFilterOf(context, resource)) return rowInTenant(context, resource, table, record)
+  const pk = primaryKeyColumn(table)
+  const rows = await context.db.select({ id: pk }).from(table)
+    .where(and(eq(pk, coerceId(table, id, resource)), rowScope(context, resource, table, { softDeleted: 'include' }))).limit(1)
+  return rows.length > 0
+}
+
 /**
  * Assert that the caller may perform `operation` on `resource` (any registered resource, not only the one
- * the request is for). With `recordId`, that row must also be in the caller's tenant (404) and pass the resource's
- * `objectLevel` check (403). A `recordId` with no row passes: check what you restore or create yourself.
+ * the request is for). With `recordId`, that row must also be visible to the caller (tenant and `listFilter`, 404) and pass
+ * the resource's `objectLevel` check (403). A `recordId` with no row passes: check what you restore or create yourself.
  *
  * For custom endpoints that act on a resource outside the generated routes (e.g. restoring a revision).
  */
@@ -194,8 +204,8 @@ export async function assertResourcePermission(
   const [record] = await context.db.select().from(table).where(eq(pk, coerceId(table, opts.recordId, resource))).limit(1)
   // No such row: the caller decides (restoring a deleted record has none).
   if (!record) return
-  // Another organization's row gets the same answer as on the generated routes: it isn't there.
-  if (!rowInTenant(context, resource, table, record)) {
+  // A row outside the caller's (tenant, listFilter) gets the same answer as on the generated routes: it isn't there.
+  if (!(await inScope(context, resource, table, record, opts.recordId))) {
     throw createError({ statusCode: 404, message: `${resource} with id ${opts.recordId} not found` })
   }
   if (authConfig?.objectLevel && !(await authConfig.objectLevel(record, { ...context, resource }))) {
