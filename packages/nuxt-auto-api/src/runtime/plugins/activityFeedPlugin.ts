@@ -1,5 +1,6 @@
 import { pluginFromFactory } from '../types/plugin'
 import { registerPluginRoutes } from './pluginRoutes'
+import type { HandlerContext } from '../types'
 import type { AutoApiPlugin } from '../types/plugin'
 
 export interface ActivityFeedPluginOptions {
@@ -56,8 +57,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
   }
 
   async function writeActivity(
-    db: any,
-    schema: any,
+    context: HandlerContext,
     entry: {
       resource: string
       operation: string
@@ -66,11 +66,15 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
       message: string
     },
   ) {
-    const table = schema[activityTable]
+    const { db } = context
+    const table = context.schema[activityTable]
     if (!table) {
       console.warn(`[autoApi:activity] Activity table "${activityTable}" not found in schema. Skipping.`)
       return
     }
+
+    const { tenantWriteField } = await import('../server/utils/tenant')
+    const tenantKey = tenantWriteField(context, activityTable, table)
 
     try {
       await db.insert(table).values({
@@ -80,6 +84,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
         userId: entry.userId ? String(entry.userId) : null,
         message: entry.message,
         timestamp: new Date(),
+        ...(tenantKey ? { [tenantKey]: context.tenant!.id || null } : {}),
       })
     }
     catch (err) {
@@ -103,7 +108,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
             operation: OPERATION_LABELS.create,
             resource: context.resource,
           })
-          writeActivity(context.db, context.schema, {
+          writeActivity(context, {
             resource: context.resource,
             operation: 'create',
             recordId: result?.id,
@@ -119,7 +124,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
             operation: OPERATION_LABELS.update,
             resource: context.resource,
           })
-          writeActivity(context.db, context.schema, {
+          writeActivity(context, {
             resource: context.resource,
             operation: 'update',
             recordId: result?.id,
@@ -135,7 +140,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
             operation: OPERATION_LABELS.delete,
             resource: context.resource,
           })
-          writeActivity(context.db, context.schema, {
+          writeActivity(context, {
             resource: context.resource,
             operation: 'delete',
             recordId: id!,

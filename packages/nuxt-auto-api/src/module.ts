@@ -88,6 +88,7 @@ export default defineNuxtModule<ModuleOptions>({
     // Options that took functions reached the server through runtimeConfig, which is serialized — the
     // functions were silently dropped. They are removed; fail loudly instead of silently mis-scoping.
     const mt = options.multiTenancy as Record<string, unknown> | undefined
+    if (mt && mt.enabled === undefined) throw new Error('[nuxt-auto-api] autoApi.multiTenancy is configured but `enabled` is not set: true scopes rows to the caller\'s tenant, false leaves it off.')
     for (const removed of ['getTenantId', 'allowCrossTenantAccess', 'requireTenant']) {
       if (mt && removed in mt) {
         throw new Error(`[nuxt-auto-api] autoApi.multiTenancy.${removed} was removed: resolve the tenant on the server (set event.context.tenantId, ctx.user.${String(mt.userTenantField || mt.tenantIdField || 'organizationId')}, or ctx.tenant from a context extender). See the multi-tenancy docs.`)

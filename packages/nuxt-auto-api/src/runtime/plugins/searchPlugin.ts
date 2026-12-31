@@ -58,7 +58,7 @@ export function createSearchPlugin(options: SearchPluginOptions): AutoApiPlugin 
         const { fields, minLength = 2 } = config
 
         ctx.addHook(resource, {
-          beforeList(context) {
+          async beforeList(context) {
             const searchTerm = context.query[queryParam]
             if (!searchTerm || typeof searchTerm !== 'string') return
             if (searchTerm.length < minLength) return
@@ -66,7 +66,10 @@ export function createSearchPlugin(options: SearchPluginOptions): AutoApiPlugin 
             const table = context.schema[resource]
             if (!table) return
 
-            const condition = searchCondition(fields.filter(field => table[field]).map(field => table[field]), searchTerm, caseInsensitive)
+            // Matching on a column the caller may not read would tell them what's in it.
+            const { readableColumns } = await import('../server/utils/queryFields')
+            const readable = await readableColumns(context, resource, table)
+            const condition = searchCondition(fields.filter(field => table[field] && readable.has(field)).map(field => table[field]), searchTerm, caseInsensitive)
             if (!condition) return
             ;(context.additionalFilters ??= []).push(condition)
           },

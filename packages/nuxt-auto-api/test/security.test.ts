@@ -268,6 +268,12 @@ describe('security (e2e)', async () => {
       const ok = await upload(1, 'alice')
       expect(ok.status).toBe(200)
       expect((await ok.json()).data.cover).toMatch(/^\/uploads\/posts\/[\w-]+\.png$/)
+
+      // A page sent as an image isn't stored as a page.
+      const page = new FormData()
+      page.append('file', new Blob(['<h1>hi</h1>'], { type: 'image/png' }), 'photo.html')
+      const stored = await fetch('/api/posts/1/upload', { method: 'POST', body: page, headers: { 'x-test-user': 'alice' } })
+      expect((await stored.json()).data.cover).toMatch(/\.bin$/)
     })
 
     it('deleting an upload never removes a file outside the upload directory', async () => {

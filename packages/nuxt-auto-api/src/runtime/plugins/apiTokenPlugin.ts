@@ -5,6 +5,7 @@ import { pluginFromFactory } from '../types/plugin'
 import type { AutoApiPlugin } from '../types/plugin'
 import { addProtectedFields } from '../server/plugins/pluginRegistry'
 import { patternCovers } from '../server/utils/permissionPatterns'
+import { getSoftDeleteColumn } from '../server/utils/softDelete'
 import type { AuthUser, HandlerContext } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -131,18 +132,23 @@ export function narrowByScopes(held: string[], scopes: string[] | null | undefin
   return kept
 }
 
-function parseScopes(value: unknown): string[] | null {
+/**
+ * A token's scopes. `null` (the column is empty) means the token was never limited. Anything stored that is not a
+ * list of strings covers nothing: a value that can't be read must not turn a limited token into an unlimited one.
+ */
+export function parseScopes(value: unknown): string[] | null {
   if (value == null) return null
-  if (Array.isArray(value)) return value as string[]
+  let parsed = value
   if (typeof value === 'string') {
     try {
-      return JSON.parse(value)
+      parsed = JSON.parse(value)
     }
     catch {
-      return null
+      return []
     }
+    if (parsed === null) return null
   }
-  return null
+  return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []
 }
 
 // ---------------------------------------------------------------------------
@@ -397,6 +403,10 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
 
             ctx.logger.debug(`Found token record id=${tokenRecord.id} in "${resName}"`)
 
+            // A token in the trash is a revoked token.
+            const softCol = getSoftDeleteColumn(table)
+            if (softCol && tokenRecord[softCol] != null) return
+
             // Check expiry
             if (c.expiresField && tokenRecord[c.expiresField]) {
               const expiresAt = new Date(tokenRecord[c.expiresField])
@@ -618,11 +628,9 @@ export function createApiTokenPlugin(options: ApiTokenPluginOptions): AutoApiPlu
           // -- afterUpdate: reveal new token if rotated -----------------
           afterUpdate(result: any, context: HandlerContext) {
             const rawToken = (context as any)._rawToken
+            // Any change counts at once: narrowed scopes and an earlier expiry, not only a new secret.
+            if (cache && result?.id) cache.invalidateByRecord(resName, result.id)
             if (rawToken) {
-              // Invalidate cache for this record
-              if (cache && result?.id) {
-                cache.invalidateByRecord(resName, result.id)
-              }
               return { ...result, [c.secretField]: rawToken }
             }
             return masked(c, result)

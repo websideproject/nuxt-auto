@@ -33,14 +33,44 @@ export function isTenantScoped(resource: string, table: any, config: MultiTenanc
  *  3. `ctx.user[userTenantField]` (default: the tenant column name, i.e. `user.organizationId`)
  */
 export function resolveTenant(context: HandlerContext, config: MultiTenancyConfig | undefined): HandlerContext['tenant'] {
-  if (context.tenant) return context.tenant
-  if (!config?.enabled) return undefined
+  if (!config?.enabled) return context.tenant
 
   const fromEvent = (context.event?.context as any)?.tenantId
   const fromUser = (context.user as any)?.[config.userTenantField || tenantField(config)]
-  const id = fromEvent ?? fromUser
-  if (id === undefined || id === null || id === '') return undefined
-  return { id, field: tenantField(config), canAccessAllTenants: false }
+  const { id, canAccessAllTenants = false } = context.tenant ?? { id: fromEvent ?? fromUser }
+  if (!canAccessAllTenants && (id === undefined || id === null || id === '')) return undefined
+  // The column is the config's, whatever an extender called it: another name would match no table and scope nothing.
+  return { id, field: tenantField(config), canAccessAllTenants }
+}
+
+const checked = new WeakSet<object>()
+
+/**
+ * Refuse to serve with a multi-tenancy config that can't do what it says: a misspelled column, or a scoped resource
+ * without it, would otherwise leave rows open with no sign of it. Resources left unscoped are named once in the log.
+ */
+export function assertTenancyConfig(registry: Record<string, any>, config: MultiTenancyConfig | undefined): void {
+  if (!config?.enabled || checked.has(registry)) return
+  const field = tenantField(config)
+  const names = Object.keys(registry)
+  const without = names.filter(name => !hasColumn(registry[name].schema, field))
+  const fail = (message: string) => {
+    throw new Error(`[nuxt-auto-api] multiTenancy: ${message}`)
+  }
+
+  if (names.length && without.length === names.length) fail(`no registered table has a '${field}' column. Set tenantIdField to the name yours has.`)
+  if (Array.isArray(config.scopedResources)) {
+    const wrong = config.scopedResources.filter(name => !registry[name] || without.includes(name))
+    if (wrong.length) fail(`scopedResources names ${wrong.join(', ')}: not registered, or without a '${field}' column.`)
+  }
+
+  // Without authorization a resource refuses everybody; with a row rule somebody thought about its rows.
+  const open = without.filter((name) => {
+    const auth = registry[name].authorization
+    return auth && !auth.listFilter && !auth.objectLevel && !config.excludedResources?.includes(name)
+  })
+  if (open.length) console.warn(`[nuxt-auto-api] multiTenancy: ${open.join(', ')} have no '${field}' column and no row rule, so every tenant sees all their rows. Add the column or a listFilter, or list them in excludedResources.`)
+  checked.add(registry)
 }
 
 const NO_ROWS = sql`1 = 0`

@@ -64,6 +64,16 @@ export function rowScope(
   return conditions.length === 1 ? conditions[0] : and(...conditions)
 }
 
+/**
+ * Aggregates run in SQL, where an `objectLevel` function can't. A resource whose rows are limited only by one would
+ * total rows the caller may not see, so it answers 403 until it has a `listFilter`.
+ */
+export function assertAggregatable(context: HandlerContext): void {
+  const auth = getAuthConfig(context, context.resource)
+  if (!(context.objectLevelCheck ?? auth?.objectLevel) || context.listFilter || auth?.listFilter) return
+  throw createError({ statusCode: 403, message: `Aggregates on '${context.resource}' need a listFilter: its objectLevel rule can't run in SQL. Every row readable? listFilter: () => undefined` })
+}
+
 /** Run a resource's `objectLevel` check (if any) against one row. */
 export async function passesObjectLevel(context: HandlerContext, resource: string, row: any): Promise<boolean> {
   const check = resource === context.resource

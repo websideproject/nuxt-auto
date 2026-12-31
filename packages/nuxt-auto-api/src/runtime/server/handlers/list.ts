@@ -6,7 +6,7 @@ import { parseSort, toOrderBy } from '../utils/buildOrderBy'
 import { buildPagination } from '../utils/buildPagination'
 import { buildCursorWhere, cursorOrder, encodeCursor } from '../utils/cursor'
 import { canViewSoftDeleted } from '../utils/softDelete'
-import { rowScope } from '../utils/rowAccess'
+import { assertAggregatable, rowScope } from '../utils/rowAccess'
 import { readableColumns, assertQueryField } from '../utils/queryFields'
 import { authorizeIncluded, planIncludes } from '../utils/includes'
 import { parseAggregateParam, executeSimpleAggregation, validateAggregation } from '../utils/buildAggregation'
@@ -146,6 +146,7 @@ export async function listHandler(context: HandlerContext): Promise<ListResponse
   let aggregates: Record<string, any> | undefined
   if (q.aggregate) {
     if (q.groupBy) throw createError({ statusCode: 400, message: 'Grouped aggregations use GET /{resource}/aggregate' })
+    assertAggregatable(context)
     const list = parseAggregateParam(String(q.aggregate))
     const check = validateAggregation(list, undefined, context)
     if (!check.valid) throw createError({ statusCode: 400, message: check.error || 'Invalid aggregation' })

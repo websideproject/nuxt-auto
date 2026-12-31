@@ -1,4 +1,6 @@
 import { sql } from 'drizzle-orm'
+import { filterHiddenFields } from './filterHiddenFields'
+import { contextFor } from './rowAccess'
 
 /**
  * Insert a revision row for the given operation if the `revisions` table is in the schema.
@@ -20,7 +22,7 @@ export async function recordRevisionIfPresent(
       resource,
       recordId: String(recordId),
       operation,
-      data,
+      data: filterHiddenFields(data, context.resource === resource ? context : contextFor(context, resource)),
       reason: reason ?? null,
       userId: context.user?.id ? String(context.user.id) : null,
       organizationId: (context.user as any)?.organizationId ?? null,

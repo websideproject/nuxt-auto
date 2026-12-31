@@ -57,7 +57,9 @@ export function createRevisionPlugin(opts: RevisionPluginOptions = {}): AutoApiP
     if (!rev || !snapshot) return
 
     const recordId = String(snapshot.id ?? snapshot.recordId ?? '')
-    const data = strip(snapshot, fieldsFor(ctx.resource))
+    // A snapshot is read through the revisions table, which doesn't know the resource's hidden fields: leave them out.
+    const { filterHiddenFields } = await import('../server/utils/filterHiddenFields')
+    const data = strip(filterHiddenFields(snapshot, ctx), fieldsFor(ctx.resource))
     const orgId = (ctx.user as any)?.organizationId ?? null
 
     // Allow callers (e.g. soft-delete handler) to override the operation label.

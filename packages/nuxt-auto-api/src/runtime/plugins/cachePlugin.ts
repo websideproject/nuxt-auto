@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { pluginFromFactory } from '../types/plugin'
 import type { AutoApiPlugin } from '../types/plugin'
 
@@ -88,6 +89,15 @@ export class InMemoryCacheStore implements CacheStore {
 }
 
 /**
+ * What the rules may decide by: the user as resolved for this request, the permissions held, the tenant. One person has
+ * several answers: another organization or role, or an API token that holds less than their session.
+ */
+function callerDigest(context: any): string {
+  const { user, permissions, tenant, authMethod } = context
+  return createHash('sha256').update(JSON.stringify([user ?? null, permissions ?? [], tenant ?? null, authMethod ?? null])).digest('base64url').slice(0, 22)
+}
+
+/**
  * Create a caching plugin.
  * Caches list/get responses and invalidates on mutations.
  *
@@ -126,7 +136,7 @@ export function createCachePlugin(options: CachePluginOptions = {}): AutoApiPlug
       JSON.stringify(context.query || {}),
       context.params?.id || '',
       context.user?.id || 'anon',
-      context.tenant?.id || '',
+      callerDigest(context),
     ]
     return parts.join(':')
   }

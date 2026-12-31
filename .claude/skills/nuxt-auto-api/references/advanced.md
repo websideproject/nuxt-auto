@@ -110,6 +110,9 @@ No header or query parameter is ever read. `getTenantId`, `allowCrossTenantAcces
 When scoped:
 - every route (list, get, update, delete, restore, bulk, aggregate, `?include=`, both M2M sides) filters to the tenant; other tenants' rows are **404**
 - create stamps the tenant column; the column is stripped from every body (can't move rows)
+- a `listFilter` only narrows; for shared rows use `excludedResources` + a full `listFilter`
+- a body can't point at another tenant's row (`.references()` or a `one()` relation) → 400. In `createEndpoint`, check body ids yourself: `findAuthorizedRow`
+- a `tenantIdField` no table has, or `scopedResources` without it, is an error
 - **fails closed**: no tenant → 403 (401 anonymous) "An active tenant is required"
 
 Cross-tenant staff:

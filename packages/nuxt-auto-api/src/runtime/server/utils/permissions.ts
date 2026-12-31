@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { createError } from 'h3'
 import { resolveObjectPermission } from '../middleware/resolveObjectPermission'
 import { getAuthConfig } from './authConfig'
 import { coerceId, primaryKeyColumn } from './table'
 import { getSoftDeleteColumn } from './softDelete'
+import { rowScope } from './rowAccess'
 import { holdsPermission } from './permissionPatterns'
 import type {
   ResourceAuthConfig,
@@ -162,7 +163,8 @@ export async function getResourcePermissions(
 
 /**
  * Assert that the caller may perform `operation` on `resource` (any registered resource, not only the one
- * the request is for), optionally also running that resource's `objectLevel` check against `recordId`.
+ * the request is for). With `recordId`, that row must also be visible to the caller (tenant and `listFilter`, 404) and pass
+ * the resource's `objectLevel` check (403). A `recordId` with no row passes: check what you restore or create yourself.
  *
  * For custom endpoints that act on a resource outside the generated routes (e.g. restoring a revision).
  */
@@ -185,13 +187,20 @@ export async function assertResourcePermission(
   const authConfig = getAuthConfig(context, resource)
   await assertPermission(operation, authConfig, context, resource)
 
-  if (opts.recordId !== undefined && authConfig?.objectLevel) {
-    const table = context.schema?.[resource] ?? context.registry?.[resource]?.schema
-    if (!table || !context.db) return
-    const pk = primaryKeyColumn(table)
-    const [record] = await context.db.select().from(table).where(eq(pk, coerceId(table, opts.recordId, resource))).limit(1)
-    if (record && !(await authConfig.objectLevel(record, { ...context, resource }))) {
-      throw createError({ statusCode: 403, message: 'Forbidden: insufficient object-level permission' })
-    }
+  if (opts.recordId === undefined) return
+  const table = context.schema?.[resource] ?? context.registry?.[resource]?.schema
+  if (!table || !context.db) return
+  const byId = eq(primaryKeyColumn(table), coerceId(table, opts.recordId, resource))
+  const [record] = await context.db.select().from(table).where(byId).limit(1)
+  // No such row: the caller decides (restoring a deleted record has none).
+  if (!record) return
+  // A row outside the caller's (tenant, listFilter) gets the same answer as on the generated routes: it isn't there.
+  const scope = rowScope(context, resource, table, { softDeleted: 'include' })
+  const [visible] = scope ? await context.db.select().from(table).where(and(byId, scope)).limit(1) : [record]
+  if (!visible) {
+    throw createError({ statusCode: 404, message: `${resource} with id ${opts.recordId} not found` })
+  }
+  if (authConfig?.objectLevel && !(await authConfig.objectLevel(record, { ...context, resource }))) {
+    throw createError({ statusCode: 403, message: 'Forbidden: insufficient object-level permission' })
   }
 }
