@@ -1,6 +1,5 @@
 import { pluginFromFactory } from '../types/plugin'
 import { registerPluginRoutes } from './pluginRoutes'
-import { tenantStamp } from './tenantStamp'
 import type { HandlerContext } from '../types'
 import type { AutoApiPlugin } from '../types/plugin'
 
@@ -74,6 +73,9 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
       return
     }
 
+    const { tenantWriteField } = await import('../server/utils/tenant')
+    const tenantKey = tenantWriteField(context, activityTable, table)
+
     try {
       await db.insert(table).values({
         resource: entry.resource,
@@ -82,7 +84,7 @@ export function createActivityFeedPlugin(options: ActivityFeedPluginOptions = {}
         userId: entry.userId ? String(entry.userId) : null,
         message: entry.message,
         timestamp: new Date(),
-        ...tenantStamp(context, table),
+        ...(tenantKey ? { [tenantKey]: context.tenant!.id || null } : {}),
       })
     }
     catch (err) {

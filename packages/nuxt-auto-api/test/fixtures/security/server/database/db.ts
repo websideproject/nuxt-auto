@@ -17,8 +17,6 @@ export function useDB() {
       CREATE TABLE api_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key TEXT NOT NULL, key_hint TEXT,
         user_id INTEGER NOT NULL REFERENCES users(id), scopes TEXT);
       CREATE TABLE docs (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 1, organization_id TEXT);
-      INSERT INTO invoices (title, organization_id) VALUES ('IA', 'org_a'), ('IB', 'org_b');
       INSERT INTO users (email, password, organization_id) VALUES ('alice@a.test', 'hunter2', 'org_a'), ('bob@b.test', 's3cret', 'org_b');
       INSERT INTO posts (title, organization_id, user_id, deleted_at) VALUES
         ('A1', 'org_a', 1, NULL), ('B1', 'org_b', 2, NULL), ('B-trashed', 'org_b', 2, 1700000000),

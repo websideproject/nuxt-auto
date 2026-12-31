@@ -4,7 +4,7 @@ import { createAuthorizationMiddleware } from '../middleware/authz'
 import { createValidationMiddleware } from '../middleware/validate'
 import { schemasFor } from '../validation/schemaGenerator'
 import { getAuthConfig } from '../utils/authConfig'
-import { getTenancyConfig, isTenantScoped, resolveTenant } from '../utils/tenant'
+import { assertTenancyConfig, getTenancyConfig, isTenantScoped, resolveTenant } from '../utils/tenant'
 import { getDatabaseAdapter } from '../database'
 import { getMiddlewareForStage, getContextExtenders } from '../plugins/pluginRegistry'
 import type { HandlerContext, ResourceAuthConfig } from '../../types'
@@ -83,6 +83,8 @@ function baseContext(
   const schema: Record<string, any> = {}
   for (const [name, config] of Object.entries(registry)) schema[name] = (config as any).schema
   const user = (event.context as any).user || null
+  const runtimeConfig = useRuntimeConfig()
+  assertTenancyConfig(registry, (runtimeConfig as any).autoApi?.multiTenancy)
   return {
     db: db.db,
     adapter: db.adapter,
@@ -94,7 +96,7 @@ function baseContext(
     query: normalizeQuery(getQuery(event) as Record<string, any>),
     validated: {},
     event,
-    runtimeConfig: useRuntimeConfig(),
+    runtimeConfig,
     resource: '',
     operation,
     tenant: undefined,
@@ -165,10 +167,7 @@ export async function createContextFromRegistry(
   // tenant is refused outright (rows would be filtered to none anyway).
   const tenancy = getTenancyConfig(context)
   context.tenant = resolveTenant(context, tenancy)
-  // By default (`enabled` unset) the row scope decides instead for a resource with its own `listFilter`, which may show
-  // rows to a caller without one, and for a custom endpoint, which may not read tenant rows at all.
-  const rowsDecide = tenancy?.enabled !== true && (!!context.effectiveAuth?.listFilter || !!opts.resource)
-  if (!rowsDecide && !context.tenant && isTenantScoped(resourceName, resourceConfig.schema, tenancy)) {
+  if (tenancy?.enabled && !context.tenant && isTenantScoped(resourceName, resourceConfig.schema, tenancy)) {
     throw createError({ statusCode: context.user ? 403 : 401, message: context.user ? 'An active tenant is required' : 'Authentication required' })
   }
 

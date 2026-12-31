@@ -4,7 +4,6 @@ import { resolveObjectPermission } from '../middleware/resolveObjectPermission'
 import { getAuthConfig } from './authConfig'
 import { coerceId, primaryKeyColumn } from './table'
 import { getSoftDeleteColumn } from './softDelete'
-import { listFilterOf, rowInTenant } from './tenant'
 import { rowScope } from './rowAccess'
 import { holdsPermission } from './permissionPatterns'
 import type {
@@ -162,15 +161,6 @@ export async function getResourcePermissions(
   return result
 }
 
-/** Whether an existing row is one the caller may touch, in the trash or not. A `listFilter` is SQL, so it is asked in SQL. */
-async function inScope(context: HandlerContext, resource: string, table: any, record: any, id: string | number): Promise<boolean> {
-  if (!listFilterOf(context, resource)) return rowInTenant(context, resource, table, record)
-  const pk = primaryKeyColumn(table)
-  const rows = await context.db.select({ id: pk }).from(table)
-    .where(and(eq(pk, coerceId(table, id, resource)), rowScope(context, resource, table, { softDeleted: 'include' }))).limit(1)
-  return rows.length > 0
-}
-
 /**
  * Assert that the caller may perform `operation` on `resource` (any registered resource, not only the one
  * the request is for). With `recordId`, that row must also be visible to the caller (tenant and `listFilter`, 404) and pass
@@ -200,12 +190,14 @@ export async function assertResourcePermission(
   if (opts.recordId === undefined) return
   const table = context.schema?.[resource] ?? context.registry?.[resource]?.schema
   if (!table || !context.db) return
-  const pk = primaryKeyColumn(table)
-  const [record] = await context.db.select().from(table).where(eq(pk, coerceId(table, opts.recordId, resource))).limit(1)
+  const byId = eq(primaryKeyColumn(table), coerceId(table, opts.recordId, resource))
+  const [record] = await context.db.select().from(table).where(byId).limit(1)
   // No such row: the caller decides (restoring a deleted record has none).
   if (!record) return
   // A row outside the caller's (tenant, listFilter) gets the same answer as on the generated routes: it isn't there.
-  if (!(await inScope(context, resource, table, record, opts.recordId))) {
+  const scope = rowScope(context, resource, table, { softDeleted: 'include' })
+  const [visible] = scope ? await context.db.select().from(table).where(and(byId, scope)).limit(1) : [record]
+  if (!visible) {
     throw createError({ statusCode: 404, message: `${resource} with id ${opts.recordId} not found` })
   }
   if (authConfig?.objectLevel && !(await authConfig.objectLevel(record, { ...context, resource }))) {

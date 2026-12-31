@@ -4,7 +4,7 @@ import { createError } from 'h3'
 import type { HandlerContext } from '../../types'
 import { getAuthConfig } from './authConfig'
 import { getSoftDeleteColumn } from './softDelete'
-import { listFilterOf, tenantCondition } from './tenant'
+import { tenantCondition } from './tenant'
 import { coerceId, primaryKeyColumn, primaryKeyName } from './table'
 import { selectInChunks } from './atomicWrites'
 
@@ -14,7 +14,7 @@ import { selectInChunks } from './atomicWrites'
  * Every generated route goes through it: list, get, update, delete, restore, bulk, aggregate, M2M (both
  * sides) and `?include=`. It combines:
  *
- *  - the tenant condition (every table with the tenant column, fails closed),
+ *  - the tenant condition (multi-tenancy, fails closed),
  *  - the resource's `listFilter` (despite the name, it scopes EVERY access, not only lists — a row a
  *    caller cannot list is a row they cannot fetch, change or delete by id either),
  *  - soft-delete visibility.
@@ -45,10 +45,15 @@ export function rowScope(
 ): SQL | undefined {
   const conditions: SQL[] = []
 
-  const filter: SQL | undefined = listFilterOf(context, resource)?.(table, contextFor(context, resource)) || undefined
-  const tenant = tenantCondition(context, resource, table, filter)
+  const tenant = tenantCondition(context, resource, table)
   if (tenant) conditions.push(tenant)
-  if (filter) conditions.push(filter)
+
+  const target = contextFor(context, resource)
+  const listFilter = (resource === context.resource && context.listFilter) || getAuthConfig(context, resource)?.listFilter
+  if (listFilter) {
+    const condition = listFilter(table, target)
+    if (condition) conditions.push(condition)
+  }
 
   const softCol = getSoftDeleteColumn(table)
   const mode = opts.softDeleted ?? 'exclude'
@@ -66,7 +71,7 @@ export function rowScope(
 export function assertAggregatable(context: HandlerContext): void {
   const auth = getAuthConfig(context, context.resource)
   if (!(context.objectLevelCheck ?? auth?.objectLevel) || context.listFilter || auth?.listFilter) return
-  throw createError({ statusCode: 403, message: `Aggregates on '${context.resource}' need a listFilter: its objectLevel rule can't run in SQL. Every row (of the caller's tenant) readable? listFilter: () => undefined` })
+  throw createError({ statusCode: 403, message: `Aggregates on '${context.resource}' need a listFilter: its objectLevel rule can't run in SQL. Every row readable? listFilter: () => undefined` })
 }
 
 /** Run a resource's `objectLevel` check (if any) against one row. */

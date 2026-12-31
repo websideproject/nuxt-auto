@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { pluginFromFactory } from '../types/plugin'
 import { registerPluginRoutes } from './pluginRoutes'
-import { tenantStamp } from './tenantStamp'
 import type { HandlerContext } from '../types'
 import type { AutoApiPlugin } from '../types/plugin'
 
@@ -113,7 +112,9 @@ export function createAuditLogPlugin(options: AuditLogPluginOptions = {}): AutoA
     if ('authMethod' in table) {
       values.authMethod = entry.authMethod ?? null
     }
-    Object.assign(values, tenantStamp(context, table))
+    const { tenantWriteField } = await import('../server/utils/tenant')
+    const tenantKey = tenantWriteField(context, auditTable, table)
+    if (tenantKey) values[tenantKey] = context.tenant!.id || null
 
     try {
       await db.insert(table).values(values)

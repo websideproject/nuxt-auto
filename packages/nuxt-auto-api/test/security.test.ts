@@ -118,22 +118,6 @@ describe('security (e2e)', async () => {
     })
   })
 
-  describe('a tenant table is scoped although nothing was configured', () => {
-    it('a listFilter that lets an admin see everything still means their own organization', async () => {
-      expect(titles(await req('/api/invoices', { user: 'root' }))).toEqual(['IA'])
-      expect((await req('/api/invoices/2', { user: 'root' })).status).toBe(404)
-      expect((await req('/api/invoices/2', { user: 'root', method: 'PATCH', body: { title: 'x' } })).status).toBe(404)
-    })
-    it('a listFilter that says nothing about tenants narrows, never widens', async () => {
-      expect(titles(await req('/api/invoices', { user: 'alice' }))).toEqual(['IA'])
-      expect(titles(await req('/api/invoices', { user: 'noorg' }))).toEqual([])
-    })
-    it('a create lands in the caller\'s organization, whatever the body says', async () => {
-      const r = await req('/api/invoices', { user: 'root', method: 'POST', body: { title: 'mine', organizationId: 'org_b' } })
-      expect(r.json.data.organizationId).toBe('org_a')
-    })
-  })
-
   describe('read path cannot observe hidden or unreadable columns', () => {
     it('filtering on a hidden field is a 400, not an oracle', async () => {
       expect((await req(`/api/users?filter=${q({ password: { $like: 'hunter' } })}`, { user: 'alice' })).status).toBe(400)

@@ -9,7 +9,6 @@ import {
   setNitroApp,
 } from './pluginRegistry'
 import type { AutoApiPlugin, PluginRuntimeContext } from '../../types/plugin'
-import { openOwnedResources } from '../utils/openRows'
 import { createAuditStampPlugin } from '../../plugins/auditStampPlugin'
 
 // Verbose tracing (plugins' `ctx.logger.info` / `.debug` too) is opt-in: set NUXT_AUTO_API_DEBUG=1. By default only genuine
@@ -29,25 +28,11 @@ export function withDefaultPlugins(plugins: AutoApiPlugin[], config: { auditStam
   return [createAuditStampPlugin(), ...plugins]
 }
 
-async function warnAboutOpenRows() {
-  try {
-    const { registry } = await import('#nuxt-auto-api-registry' as string)
-    for (const { resource, column } of openOwnedResources(registry, (useRuntimeConfig().autoApi as any)?.multiTenancy)) {
-      console.warn(`[nuxt-auto-api] Everyone who may read "${resource}" reads every row, whoever's ${column} it has. Limit it with a listFilter, or say it's meant with \`listFilter: () => undefined\`.`)
-    }
-  }
-  catch {
-    // No resources registered.
-  }
-}
-
 // A plain function: what both Nitro versions' define helpers return.
 export default async (nitroApp: any) => {
   debug('Nitro plugin starting…')
   // For code outside Nitro's bundle (registry-loaded hooks and authorization files): `getNitroApp()`.
   setNitroApp(nitroApp)
-
-  if (DEBUG || process.env.NODE_ENV === 'development') await warnAboutOpenRows()
 
   // Import plugins from virtual module (generated at build time)
   let plugins: any[] = []

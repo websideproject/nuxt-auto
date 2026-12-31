@@ -149,16 +149,10 @@ export interface AutoApiOptions {
 
 export interface MultiTenancyConfig {
   /**
-   * Keep tenants apart on every table that has the tenant column.
-   *
-   *  - not set (default): on. A resource's `listFilter` may replace it with a condition on the tenant column
-   *    (`or(eq(t.organizationId, …), isNull(t.organizationId))`); any other condition, or `undefined`, stays inside.
-   *  - `true`: on, and a `listFilter` only narrows further.
-   *  - `false`: off. The app keeps tenants apart itself.
-   *
-   * A request without an active tenant is refused (fails closed). Crossing tenants takes `canAccessAllTenants`.
+   * Enable multi-tenancy. Tenant-scoped resources then only ever expose rows of the caller's tenant, and a
+   * request without an active tenant is refused (fails closed).
    */
-  enabled?: boolean
+  enabled: boolean
 
   /**
    * Column (property key) holding the tenant id on scoped tables.
@@ -252,8 +246,7 @@ export interface ResourceAuthConfig {
    * Row visibility as a SQL condition: which rows of this resource the caller may see. Despite the name it
    * scopes EVERY access — list, get, update, delete, restore, bulk, aggregate, M2M and `?include=` — so a row
    * a caller cannot list is also a row they cannot fetch, change or delete by id.
-   * Receives the Drizzle table and handler context, returns a SQL condition or undefined (no restriction
-   * beyond the caller's tenant, on a table with the tenant column).
+   * Receives the Drizzle table and handler context, returns a SQL condition or undefined (no restriction).
    *
    * @example
    * ```ts
@@ -426,8 +419,6 @@ export interface HandlerContext {
     field: string
     /** Set by a context extender for cross-tenant operators: tenant scoping is not applied. */
     canAccessAllTenants: boolean
-    /** Resolved by default from the caller, not set by the app: a `listFilter` condition on the tenant column replaces it. */
-    implied?: boolean
   }
 
   /**

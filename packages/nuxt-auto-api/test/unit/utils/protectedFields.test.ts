@@ -21,9 +21,9 @@ const ctx = (over: Partial<HandlerContext> = {}): HandlerContext => ({
 }) as HandlerContext
 
 describe('protected fields', () => {
-  it('create: the tenant, soft-delete and audit columns, and a primary key the database generates (not createdAt)', () => {
+  it('create: soft-delete and audit columns, and a primary key the database generates (not createdAt)', () => {
     expect([...protectedFieldsFor(ctx(), 'posts', posts, 'create')].sort())
-      .toEqual(['createdBy', 'deletedAt', 'deletedBy', 'deletionId', 'id', 'organizationId', 'updatedBy'])
+      .toEqual(['createdBy', 'deletedAt', 'deletedBy', 'deletionId', 'id', 'updatedBy'])
   })
 
   it('create: a text primary key the database does not generate stays writable (client-made ids)', () => {
@@ -33,7 +33,7 @@ describe('protected fields', () => {
 
   it('update: also the primary key and createdAt', () => {
     expect([...protectedFieldsFor(ctx(), 'posts', posts, 'update')].sort())
-      .toEqual(['createdAt', 'createdBy', 'deletedAt', 'deletedBy', 'deletionId', 'id', 'organizationId', 'updatedBy'])
+      .toEqual(['createdAt', 'createdBy', 'deletedAt', 'deletedBy', 'deletionId', 'id', 'updatedBy'])
   })
 
   it('the tenant column on scoped resources — unless the caller is a cross-tenant operator', () => {
@@ -46,11 +46,6 @@ describe('protected fields', () => {
   it('a tenant set by an extender protects the column even with multi-tenancy off', () => {
     const c = ctx({ tenant: { id: 'o1', field: 'organizationId', canAccessAllTenants: false } })
     expect(protectedFieldsFor(c, 'posts', posts, 'update').has('organizationId')).toBe(true)
-  })
-
-  it('not the tenant column when the app turned tenancy off', () => {
-    const off = ctx({ runtimeConfig: { autoApi: { multiTenancy: { enabled: false } } } } as any)
-    expect(protectedFieldsFor(off, 'posts', posts, 'create').has('organizationId')).toBe(false)
   })
 
   it('plus the registration\'s own protectedFields', () => {

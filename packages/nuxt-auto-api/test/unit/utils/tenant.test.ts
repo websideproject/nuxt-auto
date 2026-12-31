@@ -47,7 +47,7 @@ describe('tenant', () => {
     })
     it('keeps a tenant an extender already set', () => {
       const tenant = { id: 'x', field: 'organizationId', canAccessAllTenants: true }
-      expect(resolveTenant(ctx({ tenant }), mt)).toBe(tenant)
+      expect(resolveTenant(ctx({ tenant }), mt)).toEqual(tenant)
     })
     it('uses userTenantField', () => {
       expect(resolveTenant(ctx({ user: { id: 1, activeOrg: 'o3' } }), { enabled: true, userTenantField: 'activeOrg' })?.id).toBe('o3')

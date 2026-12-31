@@ -90,7 +90,7 @@ const { data } = useAllPermissions()
 // nuxt.config.ts
 autoApi: {
   multiTenancy: {
-    // On without this block. enabled: true = a listFilter can only narrow; false = off
+    enabled: true,
     tenantIdField: 'organizationId',   // column on scoped tables (default)
     userTenantField: 'organizationId', // property of ctx.user holding the active tenant (default: tenantIdField)
     scopedResources: '*',              // or ['posts', 'tasks']
@@ -107,12 +107,12 @@ The tenant is resolved **on the server only**, first match wins:
 
 No header or query parameter is ever read. `getTenantId`, `allowCrossTenantAccess` and `requireTenant` were removed and fail the build.
 
-`listFilter` returning `undefined` = the caller's own tenant, never all. A condition on the tenant column replaces the scope (shared rows).
-
 When scoped:
 - every route (list, get, update, delete, restore, bulk, aggregate, `?include=`, both M2M sides) filters to the tenant; other tenants' rows are **404**
 - create stamps the tenant column; the column is stripped from every body (can't move rows)
-- a body can't point at another tenant's row (`.references()` or a `one()` relation) → 400. In `createEndpoint`, check ids from the body yourself: `findAuthorizedRow`
+- a `listFilter` only narrows; for shared rows use `excludedResources` + a full `listFilter`
+- a body can't point at another tenant's row (`.references()` or a `one()` relation) → 400. In `createEndpoint`, check body ids yourself: `findAuthorizedRow`
+- a `tenantIdField` no table has, or `scopedResources` without it, is an error
 - **fails closed**: no tenant → 403 (401 anonymous) "An active tenant is required"
 
 Cross-tenant staff:

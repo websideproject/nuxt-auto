@@ -161,8 +161,7 @@ The `registry.register(name, config)` call ties a resource name (used in API URL
 
 ```ts
 multiTenancy: {
-  enabled?: boolean,                          // unset = on for tables with the column; a listFilter ON that column replaces the scope
-                                              // true = a listFilter only narrows · false = off
+  enabled: true,
   tenantIdField?: 'organizationId',           // column name in tenant-scoped tables
   userTenantField?: 'organizationId',         // ctx.user property holding the active tenant (default: tenantIdField)
   scopedResources?: ['posts', 'tasks'] | '*', // which resources are tenant-scoped (must also have the column)

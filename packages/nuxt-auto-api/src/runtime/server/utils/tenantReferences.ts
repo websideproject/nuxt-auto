@@ -2,8 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { HandlerContext } from '../../types'
 import { fkColKey, safeTableName, tableForeignKeys } from './softDeleteCascade'
-import { filterDecidesTenant, getTenancyConfig, isTenantScoped, listFilterOf, tenantCondition } from './tenant'
-import { contextFor } from './rowAccess'
+import { tenantCondition } from './tenant'
 
 /** `one()` relations as foreign keys: what the schema says a column points at, also with no constraint in the database. */
 function relationKeys(context: HandlerContext, table: any): Array<{ columns: any[], foreignTable: any, foreignColumns: any[] }> {
@@ -18,7 +17,8 @@ function relationKeys(context: HandlerContext, table: any): Array<{ columns: any
 /**
  * A write may only point at rows of the caller's own tenant. For every foreign key of `table` set in `data`
  * (`.references()` or a `one()` relation) whose target is a tenant-scoped resource, the referenced row must be in the
- * caller's tenant — a task cannot be filed under another organization's project. A row of another tenant gets the same answer as a row that does not exist
+ * caller's tenant — a task cannot be filed under another organization's project. A row of another tenant gets the same
+ * answer as a row that does not exist
  * (existence is not disclosed). Unscoped targets (a `users` table excluded from tenancy, an `organizations` table)
  * and callers who may access every tenant are not checked.
  *
@@ -38,11 +38,7 @@ export async function assertReferencesInTenant(context: HandlerContext, table: a
     const resource = Object.keys(schema).find(r => schema[r] === fk.foreignTable || safeTableName(schema[r]) === targetName)
     if (!resource) continue
     const target = schema[resource]
-    // The default scope, or the target's own condition on the tenant column when that replaces it.
-    const filter = isTenantScoped(resource, target, getTenancyConfig(context)) && !context.tenant?.canAccessAllTenants
-      ? listFilterOf(context, resource)?.(target, contextFor(context, resource)) || undefined
-      : undefined
-    const condition = filterDecidesTenant(context, target, filter) ? filter : tenantCondition(context, resource, target)
+    const condition = tenantCondition(context, resource, target)
     if (!condition) continue
 
     const column = target[fkColKey(fk.foreignTable, fk.foreignColumns[0])] ?? fk.foreignColumns[0]
