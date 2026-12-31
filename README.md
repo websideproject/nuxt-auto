@@ -38,7 +38,7 @@ Auto-generated admin panel from Drizzle schema.
 
 - 🎯 **Schema-driven** - CRUD, filtering, sorting, pagination, nested relations, bulk, aggregations and many-to-many from your Drizzle tables
 - 🔐 **Secure by default** - every operation is denied until you declare who may do it; row visibility (tenant, `listFilter`, `objectLevel`) applies to every route; server-owned columns can't be written from a request
-- 🏢 **Multi-tenant** - tables with an `organizationId` are scoped to the caller's organization without configuration, resolved on the server and failing closed, ready for better-auth organizations
+- 🏢 **Multi-tenant** - organization scoping resolved on the server and failing closed, ready for better-auth organizations
 - 🧩 **Bring your own auth** - a better-auth plugin is included; any session works through a context extender
 - ⚡ **Typed, SSR-aware composables** - TanStack Query with cache invalidation, optimistic updates and permission checks for the UI
 - 🗄️ **Any Drizzle engine** - SQLite, Cloudflare D1, Turso, Postgres, MySQL and PlanetScale
